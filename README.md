@@ -557,17 +557,20 @@ Employees::fetch()->with('timesheets', 'projects')->asTable();   // with departm
 Employees::fetch()->without('department')->asTable();            // without any relations
 ```
 
-`with()` also accepts an array of aliases and closures, which defines a relation for a single query. A known alias is replaced, a new alias is added. Arrow functions are allowed here:
+`with()` also accepts an array. Its plain values name declared relations, like separate string arguments, and its `'alias' => closure` pairs define a relation for a single query: a declared alias is replaced, a new alias is added. Arrow functions are allowed here:
 
 ```php
 // replace the declared timesheets relation for this query only
 Employees::fetch()->with(['timesheets' => fn() => Many::of(Timesheets::approved())]);
 
-// add a relation that is not declared in RELATIONS
+// include a declared relation and add one that is not declared in RELATIONS
 Employees::fetch()->with([
+    'projects',
     'timesheetsSince' => fn() => Many::of(Timesheets::fetch()->matching(['"date" >= {#}' => $since])),
 ]);
 ```
+
+Entries apply in order, so a later entry for the same alias wins, as with separate arguments.
 
 The closure also receives the source statement, see [Relations that depend on the source](#relations-that-depend-on-the-source).
 
@@ -887,7 +890,7 @@ All of them mutate and return the entity. Remember to create cloned copies of Re
 | `unlimited()` | `fetch()`, grouped `aggregate()` | removes the limit |
 | `skipping(int $rows)` | `fetch()`, grouped `aggregate()` | sets the offset |
 | `groupedBy(...$columns)` | `aggregate()` | replaces the grouping columns, see [Grouped aggregates](#grouped-aggregates) |
-| `with(...$relations)` | `fetch()` | includes relations by alias, or `['alias' => callable]` |
+| `with(...$relations)` | `fetch()` | includes declared relations by alias, and defines relations for this query with `['alias' => callable]`; an array may contain both |
 | `without(...$relations)` | `fetch()` | excludes relations by alias, default ones included |
 | `joinedWith($table, $condition = null, $method = 'join')` | `fetch()` | joins a table or a subquery, see [Joining tables](#joining-tables) |
 | `concealing(...$columns)` | all except `aggregate()`, which throws | conceals result keys or paths, `$.alias.column` for related rows |

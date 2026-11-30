@@ -16,6 +16,7 @@ use F4\Relentity\RelentityInterface;
 use F4\Tests\DB\BacktickAdapter;
 use F4\Relentity\Relation\{Many, ManyToMany, One, RelationInterface, Value};
 use F4\Tests\Relentity\Fixtures\{
+    Account,
     BareEmployee,
     CycleA,
     DefaultRelationEmployee,
@@ -297,6 +298,45 @@ final class RelationTest extends TestCase
         );
     }
 
+    public function testWithMixesDeclaredAliasesAndClosuresInOneArray(): void
+    {
+        $since = fn() => Many::of(Timesheet::fetch()->matching(['"date" >= {#}' => '2026-11-01']));
+
+        $this->assertSame(
+            BareEmployee::fetch()->with('manager', ['since' => $since])->asSQL(),
+            BareEmployee::fetch()->with(['manager', 'since' => $since])->asSQL(),
+        );
+    }
+
+    public function testWithStillAcceptsDeclaredAliasesAsSeparateArguments(): void
+    {
+        $sql = BareEmployee::fetch()->with('manager', 'reports', ['x' => fn() => Many::of(Plain::class)])->asSQL();
+
+        foreach (['manager', 'reports', 'x'] as $alias) {
+            $this->assertStringContainsString(" AS \"{$alias}\"", $sql);
+        }
+    }
+
+    public function testLaterEntriesOfWithWin(): void
+    {
+        $approved = fn() => Many::of(Timesheet::approved());
+        $declared = BareEmployee::fetch()->with('timesheets')->asSQL();
+        $customized = BareEmployee::fetch()->with(['timesheets' => $approved])->asSQL();
+
+        $this->assertNotSame($declared, $customized);
+        $this->assertSame($customized, BareEmployee::fetch()->with(['timesheets', 'timesheets' => $approved])->asSQL());
+        $this->assertSame($declared, BareEmployee::fetch()->with(['timesheets' => $approved, 'timesheets'])->asSQL());
+        $this->assertSame($declared, BareEmployee::fetch()->with(['timesheets' => $approved], 'timesheets')->asSQL());
+    }
+
+    public function testWithIncludesDeclaredAliasesOfAnArrayAsSeparateArgumentsDo(): void
+    {
+        $this->assertSame(
+            Account::fetch()->with('owner')->getConcealedColumns(),
+            Account::fetch()->with(['owner'])->getConcealedColumns(),
+        );
+    }
+
     private const string PERIOD_TIMESHEETS = 'SELECT "timesheet".* FROM "timesheet" WHERE "date" >= \'2026-11-01\' AND "date" <= \'2026-11-30\' AND ("___source___"."employeeUUID" = "timesheet"."employeeUUID") ORDER BY "date" DESC LIMIT 100';
 
     public function testRelationDependsOnThePropertiesOfTheSource(): void
@@ -531,6 +571,21 @@ final class RelationTest extends TestCase
             ],
             'a customization with a numeric alias' => [
                 static fn() => BareEmployee::fetch()->with(['1' => fn() => Many::of(Plain::class)]),
+                InvalidArgumentException::class,
+                'Relation customization must have an alias',
+            ],
+            'an unknown alias in an array' => [
+                static fn() => BareEmployee::fetch()->with(['manager', 'nope']),
+                InvalidArgumentException::class,
+                'Unknown relation nope',
+            ],
+            'an empty alias in an array' => [
+                static fn() => BareEmployee::fetch()->with(['']),
+                InvalidArgumentException::class,
+                'Unknown relation ',
+            ],
+            'a nested array' => [
+                static fn() => BareEmployee::fetch()->with([['x' => fn() => Many::of(Plain::class)]]), // @phpstan-ignore argument.type (invalid on purpose)
                 InvalidArgumentException::class,
                 'Relation customization must have an alias',
             ],

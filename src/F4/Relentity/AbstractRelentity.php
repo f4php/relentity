@@ -478,6 +478,10 @@ abstract class AbstractRelentity implements RelentityInterface
         $this->order = $criteria;
         return $this;
     }
+    /**
+     * @param string|array<int|string, string|callable> ...$relations declared aliases, and arrays that may mix
+     *        declared aliases with 'alias' => callable pairs, which define relations for this query only
+     */
     public function with(string|array ...$relations): static
     {
         if (in_array($this->actionType, [ActionType::Add, ActionType::Change, ActionType::Aggregate, ActionType::Remove], strict: true)) {
@@ -485,23 +489,31 @@ abstract class AbstractRelentity implements RelentityInterface
         }
         array_is_list($relations) or throw new InvalidArgumentException(__FUNCTION__ . '() does not accept named arguments');
         foreach ($relations as $relation) {
-            if (is_array($relation)) {
-                foreach ($relation as $alias => $definition) {
-                    if (!is_string($alias) || $alias === '' || is_numeric($alias)) {
-                        throw new InvalidArgumentException('Relation customization must have an alias');
-                    }
-                    if (!is_callable($definition)) {
-                        throw new InvalidArgumentException('Relation customization must be a callable');
-                    }
-                    $this->relations[$alias] = $definition;
+            if (!is_array($relation)) {
+                $this->includeDeclaredRelation($relation);
+                continue;
+            }
+            foreach ($relation as $alias => $definition) {
+                // a list entry has no alias of its own, so it can only name a declared relation
+                if (is_int($alias) && is_string($definition)) {
+                    $this->includeDeclaredRelation($definition);
+                    continue;
                 }
-            } else if ((static::RELATIONS[$relation] ?? null) === null) {
-                throw new InvalidArgumentException("Unknown relation {$relation}");
-            } else {
-                $this->relations[$relation] = static::RELATIONS[$relation];
+                if (!is_string($alias) || $alias === '' || is_numeric($alias)) {
+                    throw new InvalidArgumentException('Relation customization must have an alias');
+                }
+                if (!is_callable($definition)) {
+                    throw new InvalidArgumentException('Relation customization must be a callable');
+                }
+                $this->relations[$alias] = $definition;
             }
         }
         return $this;
+    }
+    private function includeDeclaredRelation(string $alias): void
+    {
+        $this->relations[$alias] = static::RELATIONS[$alias]
+            ?? throw new InvalidArgumentException("Unknown relation {$alias}");
     }
     public function without(string ...$relations): static
     {
