@@ -89,11 +89,12 @@ Employees::count()->matching(['enabled' => true])->asValue();   // int
 Employees::aggregate(['min("hiredAt") AS "first"', 'max("hiredAt") AS "last"'])->asRow();   // ['first' => ..., 'last' => ...]
 
 Employees::add(['name' => 'Eve', 'email' => 'eve@example.com'])->asRow();        // the inserted row
+Employees::add(['name' => 'Eve', 'email' => 'eve@example.com'])->changeIfExists('email')->asRow();   // inserted, or the existing row changed
 Employees::change(['enabled' => false])->matching(['employeeUUID' => $uuid])->execute();
 Employees::remove()->matching(['employeeUUID' => $uuid])->execute();
 ```
 
-`change()` ignores `limitedTo()`, `skipping()` and `sortedBy()`: it changes **every** row that matches its conditions, so narrow the rows with `matching()`, e.g. by the primary key. See [Shaping a statement](#shaping-a-statement) for the other combinations.
+`change()` ignores `limitedTo()`, `skipping()` and `sortedBy()`: it changes **every** row that matches its conditions, so narrow the rows with `matching()`, e.g. by the primary key. See [Shaping a statement](#shaping-a-statement) for the other combinations, and [Adding or changing a row](#adding-or-changing-a-row) for `changeIfExists()`.
 
 Nothing is executed until the last call, and `asQuery()` or `asSQL()` return the statement instead. When a statement is executed, values are bound as parameters. `asSQL()` renders them, escaped, into the SQL for inspection, and the PostgreSQL adapter may open a connection to escape them. To see the SQL with its placeholders, use the prepared statement:
 
@@ -691,6 +692,49 @@ Employees::fetch()->with([
 ]);
 ```
 
+## Adding or changing a row
+
+`changeIfExists()` turns `add()` into an upsert: a row whose key already exists changes the existing row instead of failing. It renders PostgreSQL's `ON CONFLICT ... DO UPDATE`, so the key must be covered by a unique index or constraint:
+
+```php
+public function changeIfExists(string|array|null $key = null, ?array $changes = null, ?string $indexPredicate = null): static
+```
+
+By default, the key is the primary key, and every other inserted column is changed to its inserted value:
+
+```php
+Employees::add(['employeeUUID' => $uuid, 'name' => 'Eve', 'email' => 'eve@example.com'])->changeIfExists()->asRow();
+// INSERT INTO "employee" ("employeeUUID", "name", "email") VALUES ($1, $2, $3)
+// ON CONFLICT ("employeeUUID") DO UPDATE SET "name" = EXCLUDED."name", "email" = EXCLUDED."email" RETURNING *
+```
+
+`$key` names other unique columns, one or a list. The primary key is still left unchanged, since it identifies the existing row:
+
+```php
+Employees::add(['employeeUUID' => $uuid, 'name' => 'Eve', 'email' => 'eve@example.com'])->changeIfExists('email')->asRow();
+// ... ON CONFLICT ("email") DO UPDATE SET "name" = EXCLUDED."name" RETURNING *
+```
+
+`$changes` replaces the default changes, in the same forms as `change()` accepts. `EXCLUDED` refers to the row proposed for insertion, and the table name to the existing row:
+
+```php
+Employees::add(['email' => $email, 'name' => $name])->changeIfExists('email', [
+    '"name" = EXCLUDED."name"',
+    '"visits" = "employee"."visits" + 1',
+])->asRow();
+```
+
+`$indexPredicate` selects a partial unique index, such as `CREATE UNIQUE INDEX ... ON employee (email) WHERE NOT deleted`. It is SQL without parameters, rendered as is, and must match the predicate of the index, or PostgreSQL finds no index for the key:
+
+```php
+Employees::add(['email' => $email, 'name' => $name])->changeIfExists('email', indexPredicate: 'NOT "deleted"')->asRow();
+// ... ON CONFLICT ("email") WHERE NOT "deleted" DO UPDATE SET "name" = EXCLUDED."name" RETURNING *
+```
+
+`RETURNING` returns the inserted and the changed rows alike, and concealment applies as for `add()`. Like `add()`, the statement ignores `DEFAULT_WHERE` and `matching()`, so an existing row is changed even when `DEFAULT_WHERE` hides it from `fetch()` and `change()`, e.g. a row marked as deleted.
+
+Every key column must be among the inserted columns, `$changes` must not be empty, and when `$changes` is `null` there must be inserted columns other than the key and the primary key; `changeIfExists()` throws an `InvalidArgumentException` otherwise. With several rows, `add([[...], [...]])`, the default changes are taken from the columns of the first row, and PostgreSQL rejects the statement when two of its rows have the same key.
+
 ## Joining tables
 
 Relations add data to each row without filtering the rows. To filter the rows of an entity by another table, join it with `joinedWith()`, which is supported by `fetch()` only. A string condition is a column of the same name in both tables (`USING`), anything else is an `ON` condition:
@@ -890,13 +934,14 @@ All of them mutate and return the entity. Remember to create cloned copies of Re
 | `unlimited()` | `fetch()`, grouped `aggregate()` | removes the limit |
 | `skipping(int $rows)` | `fetch()`, grouped `aggregate()` | sets the offset |
 | `groupedBy(...$columns)` | `aggregate()` | replaces the grouping columns, see [Grouped aggregates](#grouped-aggregates) |
+| `changeIfExists($key = null, $changes = null, $indexPredicate = null)` | `add()` | changes the existing row when `$key` conflicts, see [Adding or changing a row](#adding-or-changing-a-row) |
 | `with(...$relations)` | `fetch()` | includes declared relations by alias, and defines relations for this query with `['alias' => callable]`; an array may contain both |
 | `without(...$relations)` | `fetch()` | excludes relations by alias, default ones included |
 | `joinedWith($table, $condition = null, $method = 'join')` | `fetch()` | joins a table or a subquery, see [Joining tables](#joining-tables) |
 | `concealing(...$columns)` | all except `aggregate()`, which throws | conceals result keys or paths, `$.alias.column` for related rows |
 | `revealing(...$columns)` | all except `aggregate()`, which throws | reveals keys or paths concealed by default |
 
-`selecting()`, `with()`, `without()` and `joinedWith()` throw an `InvalidArgumentException` for any other statement, and so do `groupedBy()` for any statement other than `aggregate()`, `concealing()` and `revealing()` for `aggregate()`, `sortedBy()`, `limitedTo()` and `skipping()` for an `aggregate()` that is not grouped, and `limitedTo()` and `skipping()` for `remove()`.
+`selecting()`, `with()`, `without()` and `joinedWith()` throw an `InvalidArgumentException` for any other statement, and so do `groupedBy()` for any statement other than `aggregate()`, `changeIfExists()` for any statement other than `add()`, `concealing()` and `revealing()` for `aggregate()`, `sortedBy()`, `limitedTo()` and `skipping()` for an `aggregate()` that is not grouped, and `limitedTo()` and `skipping()` for `remove()`.
 
 The other combinations are accepted, but have no effect: `change()` ignores `sortedBy()`, `limitedTo()` and `skipping()`, `remove()` ignores `sortedBy()`, `add()` ignores `matching()`, `sortedBy()`, `limitedTo()` and `skipping()`, and `unlimited()` has no effect on statements other than `fetch()` and grouped `aggregate()`. See the [warning about `change()`](#quick-start).
 

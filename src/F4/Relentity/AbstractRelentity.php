@@ -24,11 +24,16 @@ use F4\Relentity\{
 };
 
 use function
+array_all,
+array_diff,
 array_diff_key,
 array_flip,
 array_is_list,
+array_keys,
+array_map,
 array_reduce,
 array_values,
+implode,
 in_array,
 is_array,
 is_numeric,
@@ -60,6 +65,8 @@ abstract class AbstractRelentity implements RelentityInterface
     private int $offset = 0;
     private array $relations = [];
     private ?AdapterInterface $adapter = null;
+    /** @var null|array{key: list<string>, changes: ?array, indexPredicate: ?string} */
+    private ?array $upsert = null;
 
     final protected function __construct(private ActionType $actionType, mixed $parameters = null)
     {
@@ -312,6 +319,14 @@ abstract class AbstractRelentity implements RelentityInterface
                 break;
             case ActionType::Add:
                 $query = DB::insert()->into($this->getTableName())->values($this->values);
+                if ($this->upsert !== null) {
+                    $query->onConflict(...$this->upsert['key']);
+                    if ($this->upsert['indexPredicate'] !== null) {
+                        // DEFAULT_WHERE and matching() never apply to add(), so this WHERE belongs to ON CONFLICT
+                        $query->where($this->upsert['indexPredicate']);
+                    }
+                    $query->doUpdateSet($this->upsert['changes'] ?? $this->excludedAssignments($this->upsert['key']));
+                }
                 break;
             case ActionType::Remove:
                 $query = DB::delete()->from($this->getTableName());
@@ -477,6 +492,76 @@ abstract class AbstractRelentity implements RelentityInterface
         array_is_list($criteria) or throw new InvalidArgumentException(__FUNCTION__ . '() does not accept named arguments');
         $this->order = $criteria;
         return $this;
+    }
+    /**
+     * Turns add() into an upsert: a row that conflicts with an existing one on $key changes that row instead.
+     * $key defaults to the primary key, $changes to every inserted column other than $key and the primary key,
+     * set to its inserted value; $indexPredicate selects a partial unique index. DEFAULT_WHERE and matching() do not apply.
+     */
+    public function changeIfExists(
+        string|array|null $key = null,
+        ?array $changes = null,
+        ?string $indexPredicate = null,
+    ): static {
+        if ($this->actionType !== ActionType::Add) {
+            throw new InvalidArgumentException(__FUNCTION__ . '() is not supported for intended action');
+        }
+        $key = (array) ($key ?? $this->getPrimaryKey());
+        if ($key === [] || !array_is_list($key) || !array_all($key, static fn(mixed $column): bool => is_string($column) && $column !== '')) {
+            throw new InvalidArgumentException(__FUNCTION__ . '() requires a non-empty list of key columns');
+        }
+        $inserted = $this->getInsertedColumns();
+        if (($missing = array_diff($key, $inserted)) !== []) {
+            throw new InvalidArgumentException(__FUNCTION__ . '() requires values for the key columns, missing ' . implode(', ', $missing));
+        }
+        if ($changes === []) {
+            throw new InvalidArgumentException(__FUNCTION__ . '() requires changes, or null to change every inserted column other than the key');
+        }
+        if ($changes === null && $this->getChangedColumns($key) === []) {
+            throw new InvalidArgumentException(__FUNCTION__ . '() has no inserted columns other than the key and the primary key to change, pass $changes');
+        }
+        if ($indexPredicate === '') {
+            throw new InvalidArgumentException(__FUNCTION__ . '() requires a non-empty index predicate, or null');
+        }
+        $this->upsert = [
+            'key' => $key,
+            'changes' => $changes,
+            'indexPredicate' => $indexPredicate,
+        ];
+        return $this;
+    }
+    /**
+     * @return list<string> the columns of add(), taken from the first row of a list of rows
+     */
+    private function getInsertedColumns(): array
+    {
+        return array_map(
+            callback: strval(...),
+            array: array_keys(match (array_is_list($this->values) && is_array($this->values[0] ?? null)) {
+                true => $this->values[0],
+                default => $this->values,
+            }),
+        );
+    }
+    /**
+     * The primary key identifies the existing row, so it is not changed by default, whatever $key is
+     * @param list<string> $key
+     * @return list<string>
+     */
+    private function getChangedColumns(array $key): array
+    {
+        return array_values(array_diff($this->getInsertedColumns(), $key, [$this->getPrimaryKey()]));
+    }
+    /**
+     * @param list<string> $key
+     * @return list<Fragment> "column" = EXCLUDED."column" for every column of getChangedColumns()
+     */
+    private function excludedAssignments(array $key): array
+    {
+        return array_map(
+            callback: static fn(string $column): Fragment => new Fragment('{#::#} = EXCLUDED.{#::#}', [DB::escapeIdentifier($column), DB::escapeIdentifier($column)]),
+            array: $this->getChangedColumns($key),
+        );
     }
     /**
      * @param string|array<int|string, string|callable> ...$relations declared aliases, and arrays that may mix

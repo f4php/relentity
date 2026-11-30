@@ -34,6 +34,7 @@ interface RelentityInterface {
     public function asSQL(): string;
     public function asTable(): array;
     public function asValue(string|int $column = 0): mixed;
+    public function changeIfExists(string|array|null $key = null, ?array $changes = null, ?string $indexPredicate = null): static;
     public function concealing(string|array ...$columns): static;
     public function execute(): void;
     public function getActionType(): ActionType;

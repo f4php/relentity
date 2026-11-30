@@ -245,6 +245,7 @@ final class ConcealmentTest extends TestCase
             'add' => [static fn() => Account::add(['name' => 'x'])],
             'change' => [static fn() => Account::change(['name' => 'x'])],
             'remove' => [static fn() => Account::remove()],
+            'add() that changes an existing row' => [static fn() => Account::add(['accountUUID' => 'a1', 'name' => 'x'])->changeIfExists()],
         ];
     }
 
@@ -324,6 +325,7 @@ final class ConcealmentTest extends TestCase
             'add() returning every column' => [static fn() => Account::add(['name' => 'x']), true],
             'change() returning every column' => [static fn() => Account::change(['name' => 'x']), true],
             'remove() returning every column' => [static fn() => Account::remove(), true],
+            'an upsert returning every column' => [static fn() => Account::add(['accountUUID' => 'a1', 'name' => 'x'])->changeIfExists(), true],
         ];
     }
 

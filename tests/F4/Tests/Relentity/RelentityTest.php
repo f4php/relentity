@@ -411,6 +411,7 @@ final class RelentityTest extends TestCase
             'revealing' => [static fn(RelentityInterface $entity) => $entity->revealing('a'), ['count', 'grouped count']],
             'limitedTo' => [static fn(RelentityInterface $entity) => $entity->limitedTo(1), ['count', 'remove']],
             'skipping' => [static fn(RelentityInterface $entity) => $entity->skipping(1), ['count', 'remove']],
+            'changeIfExists' => [static fn(RelentityInterface $entity) => $entity->changeIfExists('a', ['a' => 1]), ['fetch', 'count', 'grouped count', 'change', 'remove']],
         ];
         $cases = [];
         foreach ($methods as $method => [$call, $unsupported]) {
@@ -612,5 +613,102 @@ final class RelentityTest extends TestCase
         Note::fetch()->asSQL();
 
         $this->assertSame([], FixtureAdapter::$statements);
+    }
+
+    public static function upsertProvider(): array
+    {
+        return [
+            'the primary key and every other inserted column by default' => [
+                static fn() => Plain::add(['plainUUID' => 'p1', 'a' => 'x', 'b' => 1])->changeIfExists(),
+                'INSERT INTO "plain" ("plainUUID", "a", "b") VALUES (\'p1\', \'x\', 1) ON CONFLICT ("plainUUID") DO UPDATE SET "a" = EXCLUDED."a", "b" = EXCLUDED."b" RETURNING *',
+            ],
+            'a key column' => [
+                static fn() => Plain::add(['a' => 'x', 'b' => 1])->changeIfExists('a'),
+                'INSERT INTO "plain" ("a", "b") VALUES (\'x\', 1) ON CONFLICT ("a") DO UPDATE SET "b" = EXCLUDED."b" RETURNING *',
+            ],
+            'several key columns' => [
+                static fn() => Plain::add(['a' => 'x', 'b' => 1, 'c' => 2])->changeIfExists(['b', 'a']),
+                'INSERT INTO "plain" ("a", "b", "c") VALUES (\'x\', 1, 2) ON CONFLICT ("b", "a") DO UPDATE SET "c" = EXCLUDED."c" RETURNING *',
+            ],
+            'a key column does not change the primary key' => [
+                static fn() => Plain::add(['plainUUID' => 'p1', 'a' => 'x', 'b' => 1])->changeIfExists('a'),
+                'INSERT INTO "plain" ("plainUUID", "a", "b") VALUES (\'p1\', \'x\', 1) ON CONFLICT ("a") DO UPDATE SET "b" = EXCLUDED."b" RETURNING *',
+            ],
+            'changes may set the primary key' => [
+                static fn() => Plain::add(['plainUUID' => 'p1', 'a' => 'x'])->changeIfExists('a', ['"plainUUID" = EXCLUDED."plainUUID"']),
+                'INSERT INTO "plain" ("plainUUID", "a") VALUES (\'p1\', \'x\') ON CONFLICT ("a") DO UPDATE SET "plainUUID" = EXCLUDED."plainUUID" RETURNING *',
+            ],
+            'several rows' => [
+                static fn() => Plain::add([['plainUUID' => 'p1', 'a' => 'x'], ['plainUUID' => 'p2', 'a' => 'y']])->changeIfExists(),
+                'INSERT INTO "plain" ("plainUUID", "a") VALUES (\'p1\', \'x\'), (\'p2\', \'y\') ON CONFLICT ("plainUUID") DO UPDATE SET "a" = EXCLUDED."a" RETURNING *',
+            ],
+            'changes replace the inserted values' => [
+                static fn() => Plain::add(['a' => 'x', 'b' => 1])->changeIfExists('a', ['b' => 2, '"c" = EXCLUDED."b" + 1']),
+                'INSERT INTO "plain" ("a", "b") VALUES (\'x\', 1) ON CONFLICT ("a") DO UPDATE SET "b" = 2, "c" = EXCLUDED."b" + 1 RETURNING *',
+            ],
+            'changes may set only key columns' => [
+                static fn() => Plain::add(['a' => 'x'])->changeIfExists('a', ['"a" = EXCLUDED."a"']),
+                'INSERT INTO "plain" ("a") VALUES (\'x\') ON CONFLICT ("a") DO UPDATE SET "a" = EXCLUDED."a" RETURNING *',
+            ],
+            'an index predicate' => [
+                static fn() => Plain::add(['a' => 'x', 'b' => 1])->changeIfExists('a', indexPredicate: '"deleted" = false'),
+                'INSERT INTO "plain" ("a", "b") VALUES (\'x\', 1) ON CONFLICT ("a") WHERE "deleted" = false DO UPDATE SET "b" = EXCLUDED."b" RETURNING *',
+            ],
+            'a second call replaces the first' => [
+                static fn() => Plain::add(['a' => 'x', 'b' => 1])->changeIfExists('b', indexPredicate: 'true')->changeIfExists('a'),
+                'INSERT INTO "plain" ("a", "b") VALUES (\'x\', 1) ON CONFLICT ("a") DO UPDATE SET "b" = EXCLUDED."b" RETURNING *',
+            ],
+            'DEFAULT_WHERE and matching() do not apply' => [
+                static fn() => Employee::add(['email' => 'e', 'name' => 'n'])->changeIfExists('email')->matching(['enabled' => true]),
+                'INSERT INTO "employee" ("email", "name") VALUES (\'e\', \'n\') ON CONFLICT ("email") DO UPDATE SET "name" = EXCLUDED."name" RETURNING *',
+            ],
+        ];
+    }
+
+    #[DataProvider('upsertProvider')]
+    public function testUpsert(Closure $build, string $expected): void
+    {
+        $this->assertSame($expected, $build()->asSQL());
+    }
+
+    public function testUpsertBindsValuesOfChanges(): void
+    {
+        $this->assertSame(
+            'INSERT INTO "plain" ("a", "b") VALUES ($1, $2) ON CONFLICT ("a") DO UPDATE SET "b" = $3 RETURNING *',
+            Plain::add(['a' => 'x', 'b' => 1])->changeIfExists('a', ['b' => 2])->asQuery()->getPreparedStatement()->query,
+        );
+    }
+
+    public function testUpsertWithACustomReturning(): void
+    {
+        $this->assertSame(
+            'INSERT INTO "plain" ("a", "b") VALUES (\'x\', 1) ON CONFLICT ("a") DO UPDATE SET "b" = EXCLUDED."b" RETURNING "plainUUID"',
+            Plain::add(['a' => 'x', 'b' => 1])->changeIfExists('a')->asQuery(returning: '"plainUUID"')->asSQL(),
+        );
+    }
+
+    public static function invalidUpsertProvider(): array
+    {
+        return [
+            'an empty key' => [static fn() => Plain::add(['a' => 1])->changeIfExists(''), 'changeIfExists() requires a non-empty list of key columns'],
+            'an empty list of key columns' => [static fn() => Plain::add(['a' => 1])->changeIfExists([]), 'changeIfExists() requires a non-empty list of key columns'],
+            'an empty key column' => [static fn() => Plain::add(['a' => 1])->changeIfExists(['a', '']), 'changeIfExists() requires a non-empty list of key columns'],
+            'a key column that is not a string' => [static fn() => Plain::add(['a' => 1])->changeIfExists(['a', 1]), 'changeIfExists() requires a non-empty list of key columns'],
+            'a key that maps names' => [static fn() => Plain::add(['a' => 1])->changeIfExists(['x' => 'a']), 'changeIfExists() requires a non-empty list of key columns'],
+            'a primary key that is not inserted' => [static fn() => Plain::add(['a' => 1])->changeIfExists(), 'changeIfExists() requires values for the key columns, missing plainUUID'],
+            'a key column that is not inserted' => [static fn() => Plain::add(['a' => 1, 'b' => 2])->changeIfExists(['a', 'c']), 'changeIfExists() requires values for the key columns, missing c'],
+            'empty changes' => [static fn() => Plain::add(['a' => 1, 'b' => 2])->changeIfExists('a', []), 'changeIfExists() requires changes'],
+            'only key columns inserted' => [static fn() => Plain::add(['a' => 1])->changeIfExists('a'), 'changeIfExists() has no inserted columns other than the key and the primary key to change'],
+            'only key and primary key columns inserted' => [static fn() => Plain::add(['plainUUID' => 'p1', 'a' => 1])->changeIfExists('a'), 'changeIfExists() has no inserted columns other than the key and the primary key to change'],
+            'an empty index predicate' => [static fn() => Plain::add(['a' => 1, 'b' => 2])->changeIfExists('a', indexPredicate: ''), 'changeIfExists() requires a non-empty index predicate'],
+        ];
+    }
+
+    #[DataProvider('invalidUpsertProvider')]
+    public function testInvalidUpsert(Closure $call, string $message): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage($message);
+        $call();
     }
 }
