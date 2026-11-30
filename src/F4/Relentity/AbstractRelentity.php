@@ -153,6 +153,38 @@ abstract class AbstractRelentity implements RelentityInterface
             default => $this->resolveConcealedColumns([]),
         };
     }
+    /**
+     * Whether a concealed key missing from the result can only be a mistake, so that
+     * Config::DB_STRICT_CONCEAL may reject it: a fetch() must return every column of the
+     * table and full rows of every fetch() relation, a write must return every column
+     */
+    public function allowsStrictConcealment(): bool
+    {
+        return match ($this->actionType) {
+            ActionType::Aggregate => true, // aggregate values are not concealed
+            ActionType::Fetch => $this->fetchesFullRows(null, $this->buildRelations()),
+            default => self::returnsAllColumns($this->returning),
+        };
+    }
+    /**
+     * @param array<string, RelationInterface> $relations
+     */
+    private function fetchesFullRows(null|array|string|SelectExpressionCollection $columns, array $relations): bool
+    {
+        if ($columns !== null || $this->select) {
+            return false;
+        }
+        foreach ($relations as $relation) {
+            if (!$relation->allowsStrictConcealment()) {
+                return false;
+            }
+        }
+        return true;
+    }
+    private static function returnsAllColumns(?string $returning): bool
+    {
+        return in_array($returning, [null, '', '*'], strict: true); // without RETURNING, no rows are returned
+    }
     final protected function resolveConcealedColumns(array $relations): array
     {
         $canonical = static fn(string $column): string => ConcealmentPath::fromString($column)->getCanonical();
@@ -247,6 +279,9 @@ abstract class AbstractRelentity implements RelentityInterface
                 $relations = $this->buildRelations();
                 $query = DB::select($columns ?? $this->select ?: ['{#::#}.*' => DB::escapeIdentifier($this->getTableName())]);
                 $query->concealing($this->resolveConcealedColumns($relations));
+                if (!$this->fetchesFullRows($columns, $relations)) {
+                    $query->concealingStrictly(false);
+                }
                 foreach ($relations as $alias => $relation) {
                     $relation->appendSelectExpression($query, $alias);
                 }
@@ -309,6 +344,9 @@ abstract class AbstractRelentity implements RelentityInterface
         }
         if (in_array($this->actionType, [ActionType::Add, ActionType::Change, ActionType::Remove], strict: true)) {
             $query->concealing($this->getConcealedColumns());
+            if (!self::returnsAllColumns($returning ?? $this->returning)) {
+                $query->concealingStrictly(false);
+            }
         }
         return $query;
     }

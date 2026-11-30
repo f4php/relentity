@@ -28,6 +28,7 @@ interface RelentityInterface {
     public static function count(): static;
     public static function fetch(null|string|array|SelectExpressionCollection $columns = null): static;
     public static function remove(): static;
+    public function allowsStrictConcealment(): bool;
     public function asQuery(null|array|string|SelectExpressionCollection $columns = null,?string $returning = null,): QueryBuilderInterface;
     public function asRow(): ?array;
     public function asSQL(): string;

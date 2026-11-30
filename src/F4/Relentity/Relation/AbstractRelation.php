@@ -64,6 +64,11 @@ abstract class AbstractRelation implements RelationInterface
     {
         return new static($target, $condition);
     }
+    public function allowsStrictConcealment(): bool
+    {
+        // aggregate() targets are not concealed
+        return $this->target->getActionType() !== ActionType::Fetch || $this->target->allowsStrictConcealment();
+    }
     public function getConcealedPaths(string $alias): array
     {
         return match($this->target->getActionType() !== ActionType::Fetch) {

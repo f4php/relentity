@@ -309,13 +309,37 @@ final class ConcealmentTest extends TestCase
         $this->assertSame([], Account::aggregate('max("passwordHash") AS "latest"')->getConcealedColumns());
     }
 
+    public static function strictConcealmentProvider(): array
+    {
+        return [
+            'fetch() of every column' => [static fn() => Account::fetch(), true],
+            'with full related rows' => [static fn() => Account::fetch()->with('owner', 'members'), true],
+            'with an aggregate relation' => [static fn() => Account::fetch()->with('memberCount'), true],
+            'fetch() of columns' => [static fn() => Account::fetch(['accountUUID', 'name']), false],
+            'selecting()' => [static fn() => Account::fetch()->selecting('accountUUID'), false],
+            'DEFAULT_SELECT' => [static fn() => Employee::fetch(), false],
+            'with narrowed related rows' => [static fn() => Account::fetch()->with('ownerName'), false],
+            'with narrowed related rows of related rows' => [static fn() => Account::fetch()->with('membersWithOwnerNames'), false],
+            'aggregate()' => [static fn() => Account::count(), true],
+            'add() returning every column' => [static fn() => Account::add(['name' => 'x']), true],
+            'change() returning every column' => [static fn() => Account::change(['name' => 'x']), true],
+            'remove() returning every column' => [static fn() => Account::remove(), true],
+        ];
+    }
+
+    #[DataProvider('strictConcealmentProvider')]
+    public function testStrictConcealmentIsAllowedOnlyForFullRows(Closure $build, bool $expected): void
+    {
+        $this->assertSame($expected, $build()->allowsStrictConcealment());
+    }
+
     public function testStrictModeRejectsAMissingConcealedKey(): void
     {
-        FixtureAdapter::reset([['accountUUID' => 'a1', 'settings' => ['token' => 't']]]);
+        FixtureAdapter::reset([['accountUUID' => 'a1', 'name' => 'Account a1', 'settings' => ['token' => 't']]]);
 
         $this->expectException(ConcealedColumnNotFoundException::class);
         $this->expectExceptionMessage('Concealed key "passwordHash" not found');
-        Account::fetch()->selecting('accountUUID', 'settings')->asTable();
+        Account::fetch()->asTable();
     }
 
     public function testStrictModeRejectsAMissingConcealedKeyOfRelatedRows(): void
@@ -326,13 +350,78 @@ final class ConcealmentTest extends TestCase
         Account::fetch()->with('owner')->asTable();
     }
 
-    public function testRevealingAKeyThatIsNotSelectedSatisfiesStrictMode(): void
+    public function testStrictModeRejectsAMissingConcealedKeyOfReturning(): void
     {
         FixtureAdapter::reset([['accountUUID' => 'a1']]);
 
+        $this->expectException(ConcealedColumnNotFoundException::class);
+        Account::change(['name' => 'x'])->asRow();
+    }
+
+    public static function narrowedFetchProvider(): array
+    {
+        return [
+            'fetch() of columns' => [static fn() => Account::fetch(['accountUUID', 'settings'])],
+            'selecting()' => [static fn() => Account::fetch()->selecting('accountUUID', 'settings')],
+            'columns of asQuery()' => [static fn() => Account::fetch()->asQuery(['accountUUID', 'settings'])],
+        ];
+    }
+
+    #[DataProvider('narrowedFetchProvider')]
+    public function testNarrowedFetchConcealsTheKeysItReturns(Closure $build): void
+    {
+        FixtureAdapter::reset([['accountUUID' => 'a1', 'settings' => ['theme' => 'dark', 'token' => 't']]]);
+
+        $this->assertSame([['accountUUID' => 'a1', 'settings' => ['theme' => 'dark']]], $build()->asTable());
+    }
+
+    public function testDefaultSelectConcealsTheKeysItReturns(): void
+    {
         $this->assertSame(
-            [['accountUUID' => 'a1']],
-            Account::fetch()->selecting('accountUUID')->revealing('passwordHash', '$.settings.token')->asTable(),
+            [['employeeUUID' => 'e1', 'name' => 'Employee e1']],
+            Employee::fetch()->asQuery()->applyConcealment([['employeeUUID' => 'e1', 'name' => 'Employee e1']]),
+        );
+        $this->assertSame(
+            [['employeeUUID' => 'e1']],
+            Employee::fetch()->selecting('employeeUUID', 'passwordHash')->asQuery()->applyConcealment([['employeeUUID' => 'e1', 'passwordHash' => 'h']]),
+        );
+    }
+
+    public function testNarrowedRelatedRowsDoNotRejectAMissingConcealedKey(): void
+    {
+        FixtureAdapter::reset([
+            self::account('a1', ['membersWithOwnerNames' => [
+                self::account('a2', ['ownerName' => ['accountUUID' => 'a1', 'name' => 'Account a1']]),
+            ]]),
+        ]);
+
+        $this->assertSame(
+            [
+                self::concealedAccount('a1', ['membersWithOwnerNames' => [
+                    self::concealedAccount('a2', ['ownerName' => ['accountUUID' => 'a1', 'name' => 'Account a1']]),
+                ]]),
+            ],
+            Account::fetch()->with('membersWithOwnerNames')->asTable(),
+        );
+    }
+
+    public function testNarrowedReturningConcealsTheKeysItReturns(): void
+    {
+        FixtureAdapter::reset([['accountUUID' => 'a1', 'settings' => ['token' => 't']]]);
+
+        $this->assertSame(
+            ['accountUUID' => 'a1', 'settings' => []],
+            Account::change(['name' => 'x'])->asQuery(returning: '"accountUUID", "settings"')->asRow(),
+        );
+    }
+
+    public function testRevealingStillExposesAConcealedKeyOfANarrowedFetch(): void
+    {
+        FixtureAdapter::reset([['accountUUID' => 'a1', 'passwordHash' => 'h']]);
+
+        $this->assertSame(
+            [['accountUUID' => 'a1', 'passwordHash' => 'h']],
+            Account::fetch()->selecting('accountUUID', 'passwordHash')->revealing('passwordHash')->asTable(),
         );
     }
 }

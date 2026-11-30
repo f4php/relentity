@@ -807,17 +807,21 @@ use F4\DBTransaction;
 // $changed holds the RETURNING rows, without passwordHash
 ```
 
-With `DB_STRICT_CONCEAL` enabled, every concealed key must be present in every row, so a misspelled key throws a `ConcealedColumnNotFoundException` instead of silently exposing the column. Related rows that are `null`, and empty lists of related rows, are skipped. A statement that returns only some of the columns, with `selecting()`, `DEFAULT_SELECT` or a custom `RETURNING`, must therefore reveal the concealed columns it does not return:
+With `DB_STRICT_CONCEAL` enabled, a concealed key that is missing from a row that should contain it throws a `ConcealedColumnNotFoundException`, so a misspelled key is reported instead of silently exposing the column. Related rows that are `null`, and empty lists of related rows, are skipped.
+
+Only a statement that returns full rows is checked: a `fetch()` of every column, with full rows of every related `fetch()` target at any depth, or a write with the default `RETURNING *`. A statement that returns only some of the columns, with `fetch($columns)`, `selecting()`, `DEFAULT_SELECT`, the `$columns` of `asQuery()`, a custom `RETURNING`, or a related target narrowed in one of these ways, conceals the keys it returns and skips the ones it does not, so it does not need to reveal them:
 
 ```php
-Employees::fetch()->selecting(['employeeUUID', 'name'])->revealing('passwordHash')->asTable();
+Employees::fetch()->selecting(['employeeUUID', 'name'])->asTable();   // no passwordHash to conceal, no exception
 ```
+
+A misspelled key is therefore reported by any statement of full rows, such as a plain `fetch()` in a test, and not by narrowed ones. `allowsStrictConcealment()` tells which kind a statement is. With `DB_STRICT_CONCEAL` disabled, no statement throws.
 
 For `add()`, `change()` and `remove()`, the exception is thrown after the statement is executed. Outside of a transaction, the change is then already saved, and only its result is lost. In a `DBTransaction`, the exception rolls the whole transaction back:
 
 ```php
-// passwordHash is concealed by default, but not returned: the row is updated, then the exception is thrown
-Employees::change(['enabled' => false])->matching(['employeeUUID' => $uuid])->asQuery(returning: 'employeeUUID')->asRow();
+// the misspelled key is not in the RETURNING row: the row is updated, then the exception is thrown
+Employees::change(['enabled' => false])->matching(['employeeUUID' => $uuid])->concealing('passwrdHash')->asRow();
 ```
 
 Concealed keys are removed before `asValue()` picks its value, so pass it a column name rather than an index: with an index, the position of every column after a concealed one shifts by one.
@@ -908,6 +912,7 @@ Methods of the query builder returned by `asQuery()` that resemble these behave 
 | `asQuery($columns = null, ?string $returning = null)` | `QueryBuilderInterface` | builds the statement without executing it; `$columns` replace the selected columns of `fetch()`, `$returning` replaces `DEFAULT_RETURNING` of `add()`, `change()` and `remove()`, and `null` keeps either |
 | `asSQL()` | `string` | builds the statement and returns its SQL |
 | `getConcealedColumns()` | `list<string>` | the resolved concealment configuration, relation paths included, empty for `aggregate()`; applied only to the rows of executed `fetch()` and write statements |
+| `allowsStrictConcealment()` | `bool` | whether the statement returns full rows, so that `DB_STRICT_CONCEAL` rejects a missing concealed key; `false` when it, or a related `fetch()` target at any depth, selects only some of the columns, or a write has a custom `RETURNING` |
 
 ### Relations
 

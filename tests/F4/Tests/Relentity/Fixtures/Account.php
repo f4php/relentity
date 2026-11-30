@@ -30,6 +30,12 @@ class Account extends AbstractRelentity
         'revealedOwner' => static function (): RelationInterface {
             return One::of(Account::fetch()->revealing('passwordHash'), ['ownerUUID' => 'accountUUID']);
         },
+        'ownerName' => static function (): RelationInterface {
+            return One::of(Account::fetch()->selecting('accountUUID', 'name'), ['ownerUUID' => 'accountUUID']);
+        },
+        'membersWithOwnerNames' => static function (): RelationInterface {
+            return Many::of(Account::fetch()->with('ownerName'), ['accountUUID' => 'ownerUUID']);
+        },
         'plain' => static function (): RelationInterface {
             return Many::of(Plain::class, 'accountUUID');
         },
