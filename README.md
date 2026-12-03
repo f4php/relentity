@@ -22,11 +22,14 @@ Relations are compiled into `LEFT JOIN LATERAL` subqueries that return related r
     - [Relations that depend on the source](#relations-that-depend-on-the-source)
     - [Relations of related rows](#relations-of-related-rows)
     - [Completely custom conditions](#completely-custom-conditions)
+  - [Adding or changing a row](#adding-or-changing-a-row)
+    - [Skipping existing rows](#skipping-existing-rows)
   - [Joining tables](#joining-tables)
   - [Concealing columns](#concealing-columns)
     - [Concealing related rows](#concealing-related-rows)
     - [How concealment works](#how-concealment-works)
   - [Choosing an adapter](#choosing-an-adapter)
+  - [Supported API](#supported-api)
   - [Limitations](#limitations)
   - [Reference](#reference)
     - [Starting a statement](#starting-a-statement)
@@ -270,7 +273,7 @@ Every row then contains one additional key per relation, already decoded from JS
 ]
 ```
 
-Each relation adds one column, named after its alias, to the selected columns. Without `DEFAULT_SELECT`, an entity selects all columns of its own table, `"employee".*`. Avoid a bare `*` together with relations: it also returns an internal `___relation_rows___` column of every relation.
+Each relation adds one column, named after its alias, to the selected columns. Without `DEFAULT_SELECT`, an entity selects all columns of its own table, `"employee".*`. Avoid a bare `*` together with relations: it also selects an internal column of every relation. With more than one relation, these columns share a name, and f4php/db rejects the result with a `DuplicateColumnException` (`Duplicate result column name`), unless `DB_OVERWRITE_DUPLICATE_RESPONSE_COLUMNS` is enabled. Select the columns of the table, such as `"employee".*`, instead.
 
 The entity that declares a relation is its **source**, the related entity is its **target**. The closure is called with the source statement whenever the relation is used, so a relation is built anew for every query, and can [depend on the source](#relations-that-depend-on-the-source). PHP does not allow arrow functions (`fn`) in constants, so use `static function` or a [first-class callable](#customizing-the-target).
 
@@ -634,7 +637,7 @@ Employees::fetch()->with('timesheets')->inPeriod('2026-11-01', '2026-11-30')->as
 
 The closure is called when the statement is built, by `asQuery()` or by the method that executes it, so the order of `with()` and `inPeriod()` does not matter, and a [cloned](#quick-start) statement keeps the property. Relations of a target statement, such as `Many::of(Employees::fetch()->with('timesheets'))`, receive that target statement, or a copy of it with the same properties, as their source. Their closures may be called more than once while a statement is built, so they should only read the source, not change it.
 
-The source statement is the same for all rows, so values taken from it apply to every row alike. To compare with the columns of each source row, use the [source alias](#completely-custom-conditions) in a condition instead.
+The source statement is the same for all rows, so values taken from it apply to every row alike. To compare with the columns of each source row, use [`Source::column()`](#completely-custom-conditions) in a condition instead.
 
 ### Relations of related rows
 
@@ -686,7 +689,7 @@ A rule that only adds to the default condition belongs to the target, whose `mat
         '"timesheet"."date" >= {#::#}' => Source::column('hiredAt'),
     ]));
 },
-// ... WHERE "timesheet"."date" >= "___source___"."hiredAt" AND ("___source___"."employeeUUID" = "timesheet"."employeeUUID")
+// timesheet.date >= employee.hiredAt, in addition to the default employee.employeeUUID = timesheet.employeeUUID
 ```
 
 A `ConditionCollection` replaces the generated condition completely, as the condition of a relation or as either condition of `via()`, and may contain any SQL that is valid in a `WHERE` clause. Qualify every column, with `Source::column()` or a table name: an unqualified column may bind to the target, or, in the conditions of `via()`, to the link table.
@@ -957,6 +960,14 @@ The adapter given to `useAdapter()` replaces the `DEFAULT_ADAPTER` of the entity
 
 A `DBTransaction` runs every statement added to it through the adapter of the transaction, whatever `DEFAULT_ADAPTER` or `useAdapter()` chose, see [How concealment works](#how-concealment-works).
 
+## Supported API
+
+The methods documented here are the only supported and guaranteed contract of Relentity: the methods that start, shape and end a statement, the relations with `via()`, `Source::column()`, and the methods that describe a statement, such as `getTableName()` and `getPrimaryKey()`.
+
+Constants are not part of that contract, apart from those that an entity declares to configure itself: `TABLE_NAME`, `PRIMARY_KEY`, `RELATIONS` and the `DEFAULT_` constants. Even those are better read through the methods, e.g. `$entity->getPrimaryKey()` rather than `Employees::PRIMARY_KEY`, since the methods are the supported accessors. The other public constants of Relentity's classes, such as names that appear in the generated SQL, are implementation details. Their names, values and visibility are ephemeral, and may change in any release without notice, so code that reads them, or spells their values out in SQL, can break on any update. Use the documented methods instead, e.g. `Source::column()` to refer to the source row.
+
+What a method documents about its result is part of the contract, even when a constant also describes it: the `count` column returned by `count()` is guaranteed, while the constant that holds its name is not.
+
 ## Limitations
 
 Relations refer to tables by their names, so a few combinations of names produce invalid or wrong SQL:
@@ -1018,7 +1029,9 @@ Methods of the query builder returned by `asQuery()` that resemble these behave 
 | `asQuery($columns = null, ?string $returning = null)` | `QueryBuilderInterface` | builds the statement without executing it; `$columns` replace the selected columns of `fetch()`, `$returning` replaces `DEFAULT_RETURNING` of `add()`, `change()` and `remove()`, and `null` keeps either |
 | `asSQL()` | `string` | builds the statement and returns its SQL |
 | `getConcealedColumns()` | `list<string>` | the resolved concealment configuration, relation paths included, empty for `aggregate()`; applied only to the rows of executed `fetch()` and write statements |
+| `getTableName()` | `string` | `TABLE_NAME` as declared |
 | `getPrimaryKey()` | `string\|array` | `PRIMARY_KEY` as declared: a column name, or the list of columns of a composite key |
+| `getActionType()` | `ActionType` | the kind of statement: `Fetch`, `Aggregate`, `Add`, `Change` or `Remove` |
 | `allowsStrictConcealment()` | `bool` | whether the statement returns full rows, so that `DB_STRICT_CONCEAL` rejects a missing concealed key; `false` when it, or a related `fetch()` target at any depth, selects only some of the columns, or a write has a custom `RETURNING` |
 
 ### Relations
