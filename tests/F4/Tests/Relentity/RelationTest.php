@@ -12,7 +12,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 use F4\DB;
-use F4\DB\{ConditionCollection, Fragment};
+use F4\DB\{ConditionCollection, Fragment, OrderCollection, SelectExpressionCollection};
 use F4\Relentity\RelentityInterface;
 use F4\Tests\DB\BacktickAdapter;
 use F4\Relentity\Relation\{AbstractRelation, Many, ManyToMany, One, RelationInterface, Source, Value};
@@ -448,6 +448,34 @@ final class RelationTest extends TestCase
         $this->assertSame(
             self::employeeWith('x', self::many('x', 'employee', 'SELECT "timesheet".* FROM "timesheet" WHERE "timesheet"."date" >= "___source___"."hiredAt" AND ("___source___"."employeeUUID" = "timesheet"."employeeUUID") ORDER BY "date" DESC LIMIT 100')),
             BareEmployee::fetch()->with(['x' => fn() => Many::of(Timesheet::fetch()->matching(['"timesheet"."date" >= {#::#}' => Source::column('hiredAt')]))])->asSQL(),
+        );
+    }
+
+    public function testSourceColumnInTheSelectedColumnsOfTheTarget(): void
+    {
+        $this->assertSame(
+            self::employeeWith('x', self::many('x', 'employee', 'SELECT timesheet.*, "___source___"."name" AS "employeeName" FROM "timesheet" WHERE ("___source___"."employeeUUID" = "timesheet"."employeeUUID") ORDER BY "date" DESC LIMIT 100')),
+            BareEmployee::fetch()->with(['x' => fn() => Many::of(Timesheet::fetch()->selecting(
+                'timesheet.*',
+                new SelectExpressionCollection(new Fragment('{#::#} AS "employeeName"', [Source::column('name')])),
+            ))])->asSQL(),
+        );
+    }
+
+    public static function sourceColumnOrderProvider(): array
+    {
+        return [
+            'an array' => [static fn() => ['abs("timesheet"."date" - {#::#})' => Source::column('hiredAt')]],
+            'an OrderCollection' => [static fn() => new OrderCollection(new Fragment('abs("timesheet"."date" - {#::#})', [Source::column('hiredAt')]))],
+        ];
+    }
+
+    #[DataProvider('sourceColumnOrderProvider')]
+    public function testSourceColumnInTheOrderingOfTheTarget(Closure $criteria): void
+    {
+        $this->assertSame(
+            self::employeeWith('x', self::many('x', 'employee', 'SELECT "timesheet".* FROM "timesheet" WHERE ("___source___"."employeeUUID" = "timesheet"."employeeUUID") ORDER BY abs("timesheet"."date" - "___source___"."hiredAt") LIMIT 100')),
+            BareEmployee::fetch()->with(['x' => fn() => Many::of(Timesheet::fetch()->sortedBy($criteria()))])->asSQL(),
         );
     }
 

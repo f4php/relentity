@@ -670,7 +670,7 @@ Such targets are built as declared, so planning them is up to you: a target star
 
 ### Completely custom conditions
 
-`Source::column()` refers to a column of the current row of the source, in any condition of a relation. It is a `Fragment`, so it is passed through a `{#::#}` placeholder, not `{#}`, which binds a value:
+`Source::column()` refers to a column of the current row of the source, in any condition of a relation, and in the selected columns and the ordering of its target. It is a `Fragment`, so it is passed through a `{#::#}` placeholder, not `{#}`, which binds a value:
 
 ```php
 use F4\Relentity\Relation\Source;
@@ -691,6 +691,23 @@ A rule that only adds to the default condition belongs to the target, whose `mat
 },
 // timesheet.date >= employee.hiredAt, in addition to the default employee.employeeUUID = timesheet.employeeUUID
 ```
+
+The selected columns and the ordering of the target accept it the same way, e.g. to add a value of the source to each related row, or to sort related rows by their distance from it:
+
+```php
+use F4\DB\{Fragment, SelectExpressionCollection};
+
+// each timesheet with the name of its employee, the ones closest to the hiring date first
+'timesheetsFromHiring' => static function (): RelationInterface {
+    return Many::of(Timesheets::fetch()
+        ->selecting('timesheet.*', new SelectExpressionCollection(
+            new Fragment('{#::#} AS "employeeName"', [Source::column('name')]),
+        ))
+        ->sortedBy(['abs("timesheet"."date" - {#::#})' => Source::column('hiredAt')]));
+},
+```
+
+A selected value of the source repeats in every related row, so it is usually better read from the source row itself; ordering by it is the more common use.
 
 A `ConditionCollection` replaces the generated condition completely, as the condition of a relation or as either condition of `via()`, and may contain any SQL that is valid in a `WHERE` clause. Qualify every column, with `Source::column()` or a table name: an unqualified column may bind to the target, or, in the conditions of `via()`, to the link table.
 
@@ -793,7 +810,7 @@ Assignments::add(['employeeUUID' => $employee, 'projectUUID' => $project])->igno
 // ON CONFLICT ("employeeUUID", "projectUUID") DO NOTHING RETURNING *
 ```
 
-`RETURNING` returns only the inserted rows, so `asRow()` returns `null` when the row already exists, and `asTable()` returns fewer rows than were added. Unlike `changeIfExists()`, several rows with the same key in one statement are accepted, and only the first of them is inserted. The last call of `changeIfExists()` or `ignoreIfExists()` wins.
+`RETURNING` returns only the inserted rows, so `asRow()` returns `null` when the row already exists, and `asTable()` returns fewer rows than were added. Unlike `changeIfExists()`, several rows with the same key in one statement are accepted, and only the first of them is inserted. As with `changeIfExists()`, every key column must be among the inserted columns, or it throws an `InvalidArgumentException`. The last call of `changeIfExists()` or `ignoreIfExists()` wins.
 
 ## Joining tables
 
@@ -922,7 +939,7 @@ Only a statement that returns full rows is checked: a `fetch()` of every column,
 Employees::fetch()->selecting(['employeeUUID', 'name'])->asTable();   // no passwordHash to conceal, no exception
 ```
 
-A misspelled key is therefore reported by any statement of full rows, such as a plain `fetch()` in a test, and not by narrowed ones. `allowsStrictConcealment()` tells which kind a statement is. With `DB_STRICT_CONCEAL` disabled, no statement throws.
+A misspelled key is therefore reported by any statement of full rows, such as a plain `fetch()` in a test, and not by narrowed ones. `allowsStrictConcealment()` tells which kind a statement is, without the arguments of `asQuery()`, which it cannot see. With `DB_STRICT_CONCEAL` disabled, no statement throws.
 
 For `add()`, `change()` and `remove()`, the exception is thrown after the statement is executed. Outside of a transaction, the change is then already saved, and only its result is lost. In a `DBTransaction`, the exception rolls the whole transaction back:
 
@@ -964,7 +981,7 @@ A `DBTransaction` runs every statement added to it through the adapter of the tr
 
 The methods documented here are the only supported and guaranteed contract of Relentity: the methods that start, shape and end a statement, the relations with `via()`, `Source::column()`, and the methods that describe a statement, such as `getTableName()` and `getPrimaryKey()`.
 
-Constants are not part of that contract, apart from those that an entity declares to configure itself: `TABLE_NAME`, `PRIMARY_KEY`, `RELATIONS` and the `DEFAULT_` constants. Even those are better read through the methods, e.g. `$entity->getPrimaryKey()` rather than `Employees::PRIMARY_KEY`, since the methods are the supported accessors. The other public constants of Relentity's classes, such as names that appear in the generated SQL, are implementation details. Their names, values and visibility are ephemeral, and may change in any release without notice, so code that reads them, or spells their values out in SQL, can break on any update. Use the documented methods instead, e.g. `Source::column()` to refer to the source row.
+Constants are not part of that contract, apart from those that an entity declares to configure itself: `TABLE_NAME`, `PRIMARY_KEY`, `RELATIONS` and the `DEFAULT_` constants. Those that have a method, `TABLE_NAME` and `PRIMARY_KEY`, are better read through it, e.g. `$entity->getPrimaryKey()` rather than `Employees::PRIMARY_KEY`, since the methods are the supported accessors. The other public constants of Relentity's classes, such as names that appear in the generated SQL, are implementation details. Their names, values and visibility are ephemeral, and may change in any release without notice, so code that reads them, or spells their values out in SQL, can break on any update. Use the documented methods instead, e.g. `Source::column()` to refer to the source row.
 
 What a method documents about its result is part of the contract, even when a constant also describes it: the `count` column returned by `count()` is guaranteed, while the constant that holds its name is not.
 
@@ -1032,7 +1049,7 @@ Methods of the query builder returned by `asQuery()` that resemble these behave 
 | `getTableName()` | `string` | `TABLE_NAME` as declared |
 | `getPrimaryKey()` | `string\|array` | `PRIMARY_KEY` as declared: a column name, or the list of columns of a composite key |
 | `getActionType()` | `ActionType` | the kind of statement: `Fetch`, `Aggregate`, `Add`, `Change` or `Remove` |
-| `allowsStrictConcealment()` | `bool` | whether the statement returns full rows, so that `DB_STRICT_CONCEAL` rejects a missing concealed key; `false` when it, or a related `fetch()` target at any depth, selects only some of the columns, or a write has a custom `RETURNING` |
+| `allowsStrictConcealment()` | `bool` | whether the statement returns full rows, so that `DB_STRICT_CONCEAL` rejects a missing concealed key; `false` when it, or a related `fetch()` target at any depth, selects only some of the columns, or a write has a custom `DEFAULT_RETURNING`; the `$columns` and `$returning` of `asQuery()` are not taken into account |
 
 ### Relations
 
@@ -1053,4 +1070,4 @@ A condition is one of:
 | `['sourceColumn' => 'targetColumn', ...]` | differently named columns, the source side first, both non-empty names; several pairs are joined with `AND` |
 | `ConditionCollection` | a [custom condition](#completely-custom-conditions), used as is |
 
-`Source::column(string $column)` returns a `Fragment` that refers to a column of the current row of the source, for a `{#::#}` placeholder in a custom condition, or in the `matching()` of a target, see [Completely custom conditions](#completely-custom-conditions).
+`Source::column(string $column)` returns a `Fragment` that refers to a column of the current row of the source, for a `{#::#}` placeholder in a custom condition, or in the `matching()`, `selecting()` or `sortedBy()` of a target, see [Completely custom conditions](#completely-custom-conditions).
