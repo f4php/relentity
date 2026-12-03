@@ -12,9 +12,10 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 use F4\DB;
+use F4\DB\{ConditionCollection, Fragment};
 use F4\Relentity\RelentityInterface;
 use F4\Tests\DB\BacktickAdapter;
-use F4\Relentity\Relation\{Many, ManyToMany, One, RelationInterface, Value};
+use F4\Relentity\Relation\{AbstractRelation, Many, ManyToMany, One, RelationInterface, Source, Value};
 use F4\Tests\Relentity\Fixtures\{
     Account,
     Assignment,
@@ -440,6 +441,80 @@ final class RelationTest extends TestCase
             'SELECT `employeeUUID`, `department`.`___relation_rows___` AS `department` FROM `employee` LEFT JOIN LATERAL (SELECT to_jsonb(`___subquery___`.*) AS `___relation_rows___` FROM (SELECT `employee`.*) AS `___source___` CROSS JOIN LATERAL (SELECT `department`.* FROM `department` WHERE (`___source___`.`departmentUUID` = `department`.`departmentUUID`) LIMIT 1) AS `___subquery___`) AS `department` ON true',
             $query->asSQL(),
         );
+    }
+
+    public function testSourceColumnInTheMatchingOfTheTargetKeepsTheDefaultCondition(): void
+    {
+        $this->assertSame(
+            self::employeeWith('x', self::many('x', 'employee', 'SELECT "timesheet".* FROM "timesheet" WHERE "timesheet"."date" >= "___source___"."hiredAt" AND ("___source___"."employeeUUID" = "timesheet"."employeeUUID") ORDER BY "date" DESC LIMIT 100')),
+            BareEmployee::fetch()->with(['x' => fn() => Many::of(Timesheet::fetch()->matching(['"timesheet"."date" >= {#::#}' => Source::column('hiredAt')]))])->asSQL(),
+        );
+    }
+
+    public function testSourceColumnsInACustomCondition(): void
+    {
+        $this->assertSame(
+            self::employeeWith('x', self::many('x', 'employee', 'SELECT "timesheet".* FROM "timesheet" WHERE ("timesheet"."employeeUUID" = "___source___"."employeeUUID" AND "timesheet"."date" BETWEEN "___source___"."hiredAt" AND COALESCE("___source___"."leftAt", CURRENT_DATE) AND "timesheet"."hours" >= $1) ORDER BY "date" DESC LIMIT 100')),
+            BareEmployee::fetch()->with(['x' => fn() => Many::of(Timesheet::class, ConditionCollection::of(
+                ['"timesheet"."employeeUUID" = {#::#}' => Source::column('employeeUUID')],
+                new Fragment('"timesheet"."date" BETWEEN {#::#} AND COALESCE({#::#}, CURRENT_DATE)', [Source::column('hiredAt'), Source::column('leftAt')]),
+                ['"timesheet"."hours" >= {#}' => 8],
+            ))])->asQuery()->getPreparedStatement()->query,
+        );
+    }
+
+    public function testSourceColumnFollowsTheAdapterOfTheQuery(): void
+    {
+        $query = BareEmployee::fetch()->with(['x' => fn() => Many::of(Timesheet::fetch()->matching(['`timesheet`.`date` >= {#::#}' => Source::column('hiredAt')]))])->asQuery();
+        $query->useAdapter(new BacktickAdapter());
+
+        $this->assertStringContainsString('WHERE `timesheet`.`date` >= `___source___`.`hiredAt` AND', $query->asSQL());
+    }
+
+    public function testSourceColumnIsTheAliasOfTheSource(): void
+    {
+        $this->assertSame(
+            DB::select('1')->where(['{#::#} IS NOT NULL' => new Fragment('{#::#}.{#::#}', [DB::escapeIdentifier(Many::SOURCE_ALIAS), DB::escapeIdentifier('a')])])->asSQL(),
+            DB::select('1')->where(['{#::#} IS NOT NULL' => Source::column('a')])->asSQL(),
+        );
+    }
+
+    public static function aliasProvider(): array
+    {
+        $cases = [];
+        foreach ([Many::class, ManyToMany::class, One::class, Value::class] as $relation) {
+            foreach (['SOURCE_ALIAS', 'SUBQUERY_ALIAS', 'RELATION_ROWS_ALIAS'] as $constant) {
+                $cases["{$constant} of " . (new \ReflectionClass($relation))->getShortName()] = [$relation, $constant];
+            }
+        }
+        return $cases;
+    }
+
+    /**
+     * Source::column() cannot know its relation, so every relation must declare the same aliases
+     */
+    #[DataProvider('aliasProvider')]
+    public function testAliasesCannotBeOverridden(string $relation, string $constant): void
+    {
+        $reflection = new \ReflectionClassConstant($relation, $constant);
+
+        $this->assertTrue($reflection->isFinal());
+        $this->assertSame(AbstractRelation::class, $reflection->getDeclaringClass()->getName());
+    }
+
+    public function testSourceColumnRendersTheAliasThatTheRelationDeclares(): void
+    {
+        $sql = BareEmployee::fetch()->with(['x' => fn() => Many::of(Timesheet::fetch()->matching(['"timesheet"."date" >= {#::#}' => Source::column('hiredAt')]))])->asSQL();
+
+        $this->assertStringContainsString(sprintf('(SELECT "employee".*) AS "%s"', Many::SOURCE_ALIAS), $sql);
+        $this->assertStringContainsString(sprintf('"timesheet"."date" >= "%s"."hiredAt"', Many::SOURCE_ALIAS), $sql);
+    }
+
+    public function testSourceColumnRequiresAColumnName(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('Source column must be a non-empty column name');
+        Source::column('');
     }
 
     public function testManyOfAnUngroupedAggregateIsAListOfItsSingleRow(): void

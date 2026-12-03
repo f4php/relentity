@@ -37,7 +37,7 @@ class One extends AbstractRelation implements RelationInterface {
                     DB::escapeIdentifier(self::SUBQUERY_ALIAS),
                     $target->asQuery(),
                     DB::escapeIdentifier(self::SUBQUERY_ALIAS),
-                    DB::escapeIdentifier(static::RELATION_ROWS_ALIAS),
+                    DB::escapeIdentifier(self::RELATION_ROWS_ALIAS),
                 ]),
             );
         }
@@ -47,7 +47,7 @@ class One extends AbstractRelation implements RelationInterface {
             sourceTableName: $this->source->getTableName(),
             rows: new Fragment('to_jsonb({#::#}.*) AS {#::#}', [
                 DB::escapeIdentifier(self::SUBQUERY_ALIAS),
-                DB::escapeIdentifier(static::RELATION_ROWS_ALIAS),
+                DB::escapeIdentifier(self::RELATION_ROWS_ALIAS),
             ]),
             targetQuery: $target->limitedTo(1)->asQuery(),
         );

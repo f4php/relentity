@@ -667,12 +667,31 @@ Such targets are built as declared, so planning them is up to you: a target star
 
 ### Completely custom conditions
 
-Any `ConditionCollection` can serve as the condition of a relation, or as either condition of `via()`. It replaces the generated condition completely, and may contain any SQL that is valid in a `WHERE` clause.
-
-Inside a relation, the current row of the source is available under the alias `Many::SOURCE_ALIAS` (the same as `One::SOURCE_ALIAS`), and it contains **all** columns of the source table, not only those that are selected. Columns of tables added with [`joinedWith()`](#joining-tables) are not part of it, and are referred to by their table name. The target is referred to by its table name, and so is a link table in the conditions of `via()`. Qualify every column on both sides, with the alias or a table name: an unqualified column may bind to the target, or, in the conditions of `via()`, to the link table.
+`Source::column()` refers to a column of the current row of the source, in any condition of a relation. It is a `Fragment`, so it is passed through a `{#::#}` placeholder, not `{#}`, which binds a value:
 
 ```php
-use F4\DB;
+use F4\Relentity\Relation\Source;
+
+['"timesheet"."date" >= {#::#}' => Source::column('hiredAt')]   // "timesheet"."date" >= <the hiredAt of the source row>
+```
+
+The row contains **all** columns of the source table, not only those that are selected. Columns of tables added with [`joinedWith()`](#joining-tables) are not part of it, and are referred to by their table name. The target is referred to by its table name, and so is a link table in the conditions of `via()`.
+
+A rule that only adds to the default condition belongs to the target, whose `matching()` accepts `Source::column()` as well. The default condition still relates the rows:
+
+```php
+// timesheets of the employee, from the hiring date on
+'timesheetsSinceHiring' => static function (): RelationInterface {
+    return Many::of(Timesheets::fetch()->matching([
+        '"timesheet"."date" >= {#::#}' => Source::column('hiredAt'),
+    ]));
+},
+// ... WHERE "timesheet"."date" >= "___source___"."hiredAt" AND ("___source___"."employeeUUID" = "timesheet"."employeeUUID")
+```
+
+A `ConditionCollection` replaces the generated condition completely, as the condition of a relation or as either condition of `via()`, and may contain any SQL that is valid in a `WHERE` clause. Qualify every column, with `Source::column()` or a table name: an unqualified column may bind to the target, or, in the conditions of `via()`, to the link table.
+
+```php
 use F4\DB\{ConditionCollection, Fragment};
 
 class Employees extends AbstractRelentity
@@ -682,36 +701,35 @@ class Employees extends AbstractRelentity
         // timesheets within the employment period only
         'contractTimesheets' => static function (): RelationInterface {
             return Many::of(Timesheets::class, ConditionCollection::of(
-                new Fragment('{#::#}.{#::#} = "timesheet"."employeeUUID"', [
-                    DB::escapeIdentifier(Many::SOURCE_ALIAS),
-                    DB::escapeIdentifier('employeeUUID'),
+                ['"timesheet"."employeeUUID" = {#::#}' => Source::column('employeeUUID')],
+                new Fragment('"timesheet"."date" BETWEEN {#::#} AND COALESCE({#::#}, CURRENT_DATE)', [
+                    Source::column('hiredAt'),
+                    Source::column('leftAt'),
                 ]),
-                new Fragment('"timesheet"."date" BETWEEN "___source___"."hiredAt" AND COALESCE("___source___"."leftAt", CURRENT_DATE)'),
             ));
         },
         // other employees of the same department, which is the same table as the source
         'colleagues' => static function (): RelationInterface {
             return Many::of(Employees::class, ConditionCollection::of(
-                new Fragment('"employee"."departmentUUID" = "___source___"."departmentUUID"'),
-                new Fragment('"employee"."employeeUUID" <> "___source___"."employeeUUID"'),
+                ['"employee"."departmentUUID" = {#::#}' => Source::column('departmentUUID')],
+                ['"employee"."employeeUUID" <> {#::#}' => Source::column('employeeUUID')],
             ));
         },
     ];
 }
 ```
 
-The first condition builds the alias with `DB::escapeIdentifier()`, which is also safe for adapters that quote identifiers differently. The others spell out `"___source___"`, the value of the constant, which is shorter in hand-written SQL.
+The source and the target of `colleagues` are the same table: `Source::column()` refers to the source row, and `"employee"` to the target rows. It renders the alias of the source row, escaped by the adapter of the query, so the alias never needs to be spelled out.
 
-A condition for a single query is passed to `with()`. Values go into placeholders, so they are bound as parameters when the statement is executed:
+A filter on the target alone needs neither, and is passed to `with()` for a single query. Values go into placeholders, so they are bound as parameters when the statement is executed:
 
 ```php
 Employees::fetch()->with([
-    'longDays' => fn() => Many::of(Timesheets::class, ConditionCollection::of(
-        new Fragment('"___source___"."employeeUUID" = "timesheet"."employeeUUID"'),
-        ['"timesheet"."hours" >= {#}' => $minimumHours],
-    )),
+    'longDays' => fn() => Many::of(Timesheets::fetch()->matching(['"timesheet"."hours" >= {#}' => $minimumHours])),
 ]);
 ```
+
+A statement that uses `Source::column()` is meant to be the target of a relation. Executed on its own, it has no source row, and PostgreSQL rejects it with "missing FROM-clause entry".
 
 ## Adding or changing a row
 
@@ -1021,3 +1039,5 @@ A condition is one of:
 | `'column'` | the same column on both sides, a non-empty name |
 | `['sourceColumn' => 'targetColumn', ...]` | differently named columns, the source side first, both non-empty names; several pairs are joined with `AND` |
 | `ConditionCollection` | a [custom condition](#completely-custom-conditions), used as is |
+
+`Source::column(string $column)` returns a `Fragment` that refers to a column of the current row of the source, for a `{#::#}` placeholder in a custom condition, or in the `matching()` of a target, see [Completely custom conditions](#completely-custom-conditions).

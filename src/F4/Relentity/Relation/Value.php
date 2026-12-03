@@ -35,7 +35,7 @@ class Value extends AbstractRelation implements RelationInterface {
             sourceTableName: $this->source->getTableName(),
             rows: new Fragment('({#::#}) AS {#::#}', [
                 $target->asQuery(),
-                DB::escapeIdentifier(static::RELATION_ROWS_ALIAS),
+                DB::escapeIdentifier(self::RELATION_ROWS_ALIAS),
             ]),
         );
     }

@@ -34,9 +34,9 @@ is_subclass_of
 
 abstract class AbstractRelation implements RelationInterface
 {
-    public const string RELATION_ROWS_ALIAS = '___relation_rows___'; // unique enough to avoid conflict with actual column names
-    protected const string SUBQUERY_ALIAS = '___subquery___'; // unique enough to avoid conflict with actual table names
-    public const string SOURCE_ALIAS = '___source___'; // unique enough to avoid conflict with actual table names
+    final public const string RELATION_ROWS_ALIAS = '___relation_rows___'; // unique enough to avoid conflict with actual column names
+    final protected const string SUBQUERY_ALIAS = '___subquery___'; // unique enough to avoid conflict with actual table names
+    final public const string SOURCE_ALIAS = '___source___'; // unique enough to avoid conflict with actual table names
     protected const array SUPPORTED_ACTIONS = [
         ActionType::Fetch,
     ];
@@ -124,7 +124,7 @@ abstract class AbstractRelation implements RelationInterface
                 static::buildJoinCondition(                        // source.col = link.col
                     condition: $this->viaSourceCondition,
                     defaultColumns: (array) $this->source->getPrimaryKey(),
-                    sourceAlias: static::SOURCE_ALIAS,
+                    sourceAlias: self::SOURCE_ALIAS,
                     targetAlias: $viaTable,
                 ),
                 static::buildJoinCondition(                        // link.col = target.col
@@ -142,7 +142,7 @@ abstract class AbstractRelation implements RelationInterface
             $target->matching(static::buildJoinCondition(
                 condition: $this->relationCondition,
                 defaultColumns: $this->getDefaultConditionColumns($target),
-                sourceAlias: static::SOURCE_ALIAS,
+                sourceAlias: self::SOURCE_ALIAS,
                 targetAlias: $target->getTableName(),
             ));
         }
@@ -154,7 +154,7 @@ abstract class AbstractRelation implements RelationInterface
         return $query->select(
             new Fragment('{#::#}.{#::#} AS {#::#}', [
                 $query->escapeIdentifier($alias),
-                $query->escapeIdentifier(static::RELATION_ROWS_ALIAS),
+                $query->escapeIdentifier(self::RELATION_ROWS_ALIAS),
                 $query->escapeIdentifier($alias),
             ]),
         );
@@ -216,14 +216,14 @@ abstract class AbstractRelation implements RelationInterface
     ): QueryBuilderInterface {
         $rowsQuery = DB::select($rows)
             ->from([
-                static::SOURCE_ALIAS => DB::select(new Fragment('{#::#}.*', [
+                self::SOURCE_ALIAS => DB::select(new Fragment('{#::#}.*', [
                     DB::escapeIdentifier($sourceTableName),
                 ]))
             ]);
         if ($targetQuery !== null) {
             $rowsQuery->crossJoinLateral(new Fragment('({#::#}) AS {#::#}', [
                 $targetQuery,
-                DB::escapeIdentifier(static::SUBQUERY_ALIAS),
+                DB::escapeIdentifier(self::SUBQUERY_ALIAS),
             ]));
         }
         return $query

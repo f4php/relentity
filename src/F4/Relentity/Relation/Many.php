@@ -31,7 +31,7 @@ class Many extends AbstractRelation implements RelationInterface {
             sourceTableName: $this->source->getTableName(),
             rows: new Fragment('jsonb_agg(to_jsonb({#::#}.*)) AS {#::#}', [
                 DB::escapeIdentifier(self::SUBQUERY_ALIAS),
-                DB::escapeIdentifier(static::RELATION_ROWS_ALIAS),
+                DB::escapeIdentifier(self::RELATION_ROWS_ALIAS),
             ]),
             targetQuery: $target->asQuery(),
         );

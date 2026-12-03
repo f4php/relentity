@@ -4,10 +4,9 @@ declare(strict_types=1);
 
 namespace F4\Tests\Relentity\Fixtures;
 
-use F4\DB;
 use F4\DB\{ConditionCollection, Fragment};
 use F4\Relentity\AbstractRelentity;
-use F4\Relentity\Relation\{Many, ManyToMany, One, RelationInterface, Value};
+use F4\Relentity\Relation\{Many, ManyToMany, One, RelationInterface, Source, Value};
 
 /**
  * An entity with defaults and relations of every kind, as in the README
@@ -81,17 +80,14 @@ class Employee extends AbstractRelentity
         },
         'colleagues' => static function (): RelationInterface {
             return Many::of(Employee::class, ConditionCollection::of(
-                new Fragment('"employee"."departmentUUID" = {#::#}.{#::#}', [
-                    DB::escapeIdentifier(Many::SOURCE_ALIAS),
-                    DB::escapeIdentifier('departmentUUID'),
-                ]),
+                new Fragment('"employee"."departmentUUID" = {#::#}', [Source::column('departmentUUID')]),
                 ['"employee"."enabled" = {#}' => true],
             ));
         },
         'linkedColleagues' => static function (): RelationInterface {
             return Many::of(Employee::class)->via(
                 'employee_colleague',
-                ConditionCollection::of(new Fragment('"employee_colleague"."a" = "___source___"."employeeUUID"')),
+                ConditionCollection::of(['"employee_colleague"."a" = {#::#}' => Source::column('employeeUUID')]),
                 ConditionCollection::of(new Fragment('"employee_colleague"."b" = "employee"."employeeUUID"')),
             );
         },
