@@ -29,7 +29,7 @@
     },
     "require": {
         "php": "^8.5.13",
-        "f4php/db": "^0.4.10"
+        "f4php/db": "^0.4.12"
     },
     "require-dev": {
         "phpunit/phpunit": "^12",
