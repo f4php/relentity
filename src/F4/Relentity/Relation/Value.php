@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace F4\Relentity\Relation;
 
-use F4\DB;
 use F4\DB\{
     Fragment,
     QueryBuilderInterface,
@@ -28,14 +27,14 @@ class Value extends AbstractRelation implements RelationInterface {
     ];
 
     public function appendJoinExpression(QueryBuilderInterface $query, string $alias): QueryBuilderInterface {
-        $target = $this->buildTarget();
+        $target = $this->buildTarget($alias);
         return static::buildJoinLateralQuery(
             query: $query,
             alias: $alias,
             sourceTableName: $this->source->getTableName(),
             rows: new Fragment('({#::#}) AS {#::#}', [
                 $target->asQuery(),
-                DB::escapeIdentifier(self::RELATION_ROWS_ALIAS),
+                Target::rows(),
             ]),
         );
     }

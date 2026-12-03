@@ -88,6 +88,14 @@ final class RelentityTest extends TestCase
                     ->limitedTo(10, 20),
                 'SELECT "departmentUUID", "enabled", count(*) AS "employees" FROM "employee" WHERE "deleted" = FALSE GROUP BY ("departmentUUID", "enabled") ORDER BY "employees" DESC LIMIT 10 OFFSET 20',
             ],
+            'grouped by an expression' => [
+                static fn() => Plain::aggregate(['date_trunc(\'month\', "b") AS "month"', 'count(*) AS "n"'])->groupedBy(new Fragment('date_trunc(\'month\', "b")')),
+                'SELECT date_trunc(\'month\', "b") AS "month", count(*) AS "n" FROM "plain" GROUP BY (date_trunc(\'month\', "b"))',
+            ],
+            'grouped by a column and an expression' => [
+                static fn() => Plain::aggregate(['"a"', 'count(*) AS "n"'])->groupedBy('a', new Fragment('{#::#} > 0', [DB::escapeIdentifier('b')])),
+                'SELECT "a", count(*) AS "n" FROM "plain" GROUP BY ("a", "b" > 0)',
+            ],
             'groupedBy replaces earlier groups' => [
                 static fn() => Plain::aggregate(['"a"', 'count(*) AS "n"'])->groupedBy('b')->groupedBy('a'),
                 'SELECT "a", count(*) AS "n" FROM "plain" GROUP BY ("a")',
@@ -576,6 +584,18 @@ final class RelentityTest extends TestCase
         );
     }
 
+    public function testGroupingExpressionBindsItsParameters(): void
+    {
+        $statement = Plain::aggregate(['"a"', 'count(*) AS "n"'])
+            ->matching(['"a" <> {#}' => 'x'])
+            ->groupedBy('a', new Fragment('"b" > {#}', [10]))
+            ->asQuery()
+            ->getPreparedStatement();
+
+        $this->assertSame('SELECT "a", count(*) AS "n" FROM "plain" WHERE "a" <> $1 GROUP BY ("a", "b" > $2)', $statement->query);
+        $this->assertSame(['x', 10], $statement->parameters);
+    }
+
     #[DataProvider('invalidGroupProvider')]
     public function testGroupedByRequiresColumnNames(Closure $call, string $message): void
     {
@@ -587,8 +607,8 @@ final class RelentityTest extends TestCase
     public static function invalidGroupProvider(): array
     {
         return [
-            'no columns' => [static fn(RelentityInterface $entity) => $entity->groupedBy(), 'groupedBy() requires non-empty column names'],
-            'an empty column' => [static fn(RelentityInterface $entity) => $entity->groupedBy('a', ''), 'groupedBy() requires non-empty column names'],
+            'no columns' => [static fn(RelentityInterface $entity) => $entity->groupedBy(), 'groupedBy() requires non-empty column names or expressions'],
+            'an empty column' => [static fn(RelentityInterface $entity) => $entity->groupedBy('a', ''), 'groupedBy() requires non-empty column names or expressions'],
             'named arguments' => [static fn(RelentityInterface $entity) => $entity->groupedBy(column: 'a'), 'groupedBy() does not accept named arguments'],
         ];
     }

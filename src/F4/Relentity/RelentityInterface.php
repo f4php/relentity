@@ -6,6 +6,7 @@ namespace F4\Relentity;
 
 use F4\DB\{
     ConditionCollection,
+    FragmentInterface,
     OrderCollection,
     QueryBuilderInterface,
     SelectExpressionCollection,
@@ -41,7 +42,7 @@ interface RelentityInterface {
     public function getConcealedColumns(): array;
     public function getPrimaryKey(): string|array;
     public function getTableName(): string;
-    public function groupedBy(string ...$columns): static;
+    public function groupedBy(string|FragmentInterface ...$columns): static;
     public function ignoreIfExists(string|array|null $key = null, ?string $indexPredicate = null): static;
     public function joinedWith(string|array $table, null|string|array|ConditionCollection $condition = null, string $method='join'): static;
     public function limitedTo(?int $rows, ?int $skipping = null): static;

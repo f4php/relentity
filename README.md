@@ -22,6 +22,7 @@ Relations are compiled into `LEFT JOIN LATERAL` subqueries that return related r
     - [Relations that depend on the source](#relations-that-depend-on-the-source)
     - [Relations of related rows](#relations-of-related-rows)
     - [Completely custom conditions](#completely-custom-conditions)
+    - [Internal names of relations](#internal-names-of-relations)
   - [Adding or changing a row](#adding-or-changing-a-row)
     - [Skipping existing rows](#skipping-existing-rows)
   - [Joining tables](#joining-tables)
@@ -31,6 +32,7 @@ Relations are compiled into `LEFT JOIN LATERAL` subqueries that return related r
   - [Choosing an adapter](#choosing-an-adapter)
   - [Supported API](#supported-api)
   - [Limitations](#limitations)
+    - [Reserved names](#reserved-names)
   - [Reference](#reference)
     - [Starting a statement](#starting-a-statement)
     - [Shaping a statement](#shaping-a-statement)
@@ -220,9 +222,9 @@ Relations are declared in `RELATIONS`, keyed by an alias, which is also the name
 |---|---|---|
 | `One::of($target)` | the related row | `null` |
 | `Many::of($target)` | a list of related rows | `null`, not an empty list: iterate over `$row['timesheets'] ?? []` |
-| `One::of(Target::aggregate(...))` | a row of aggregate values, see [Aggregates](#aggregates) | a row of `null` values, `0` for `count()`; `null` when [grouped](#grouped-aggregates) |
-| `Many::of(Target::aggregate(...)->groupedBy(...))` | a list of group rows, see [Grouped aggregates](#grouped-aggregates) | `null` |
-| `Value::of(Target::count())` | a single aggregate value, see [Aggregates](#aggregates) | `0` for `count()`, `null` for most other aggregates |
+| `One::of(Related::aggregate(...))` | a row of aggregate values, see [Aggregates](#aggregates) | a row of `null` values, `0` for `count()`; `null` when [grouped](#grouped-aggregates) |
+| `Many::of(Related::aggregate(...)->groupedBy(...))` | a list of group rows, see [Grouped aggregates](#grouped-aggregates) | `null` |
+| `Value::of(Related::count())` | a single aggregate value, see [Aggregates](#aggregates) | `0` for `count()`, `null` for most other aggregates |
 
 `ManyToMany` is an alias of `Many`, for readability of relations [through a link table](#link-tables).
 
@@ -273,7 +275,7 @@ Every row then contains one additional key per relation, already decoded from JS
 ]
 ```
 
-Each relation adds one column, named after its alias, to the selected columns. Without `DEFAULT_SELECT`, an entity selects all columns of its own table, `"employee".*`. Avoid a bare `*` together with relations: it also selects an internal column of every relation. With more than one relation, these columns share a name, and f4php/db rejects the result with a `DuplicateColumnException` (`Duplicate result column name`), unless `DB_OVERWRITE_DUPLICATE_RESPONSE_COLUMNS` is enabled. Select the columns of the table, such as `"employee".*`, instead.
+Each relation adds one column, named after its alias, to the selected columns. Without `DEFAULT_SELECT`, an entity selects all columns of its own table, `"employee".*`. Avoid a bare `*` together with relations: it also selects the internal column that carries the related rows out of each relation, so every row gets an additional key, named as listed under [Reserved names](#reserved-names), which must not be read. With more than one relation, these columns share a name, and f4php/db rejects the result with a `DuplicateColumnException` (`Duplicate result column name`), unless `DB_OVERWRITE_DUPLICATE_RESPONSE_COLUMNS` is enabled. Select the columns of the table, such as `"employee".*`, instead.
 
 The entity that declares a relation is its **source**, the related entity is its **target**. The closure is called with the source statement whenever the relation is used, so a relation is built anew for every query, and can [depend on the source](#relations-that-depend-on-the-source). PHP does not allow arrow functions (`fn`) in constants, so use `static function` or a [first-class callable](#customizing-the-target).
 
@@ -317,9 +319,9 @@ Without a condition, a relation follows the naming convention of the primary key
 
 | Relation | Default condition | Typical meaning |
 |---|---|---|
-| `One::of(Target::class)` | `source.<target key> = target.<target key>` | the source "belongs to" the target |
-| `Many::of(Target::class)` | `source.<source key> = target.<source key>` | the source "has many" targets |
-| `One::of(Target::aggregate(...))`, `Value::of(...)` | `source.<source key> = target.<source key>` | a summary of the targets of the source |
+| `One::of(Related::class)` | `source.<target key> = target.<target key>` | the source "belongs to" the target |
+| `Many::of(Related::class)` | `source.<source key> = target.<source key>` | the source "has many" targets |
+| `One::of(Related::aggregate(...))`, `Value::of(...)` | `source.<source key> = target.<source key>` | a summary of the targets of the source |
 
 With a composite primary key, the condition compares each of its columns, joined with `AND`: `source.employeeUUID = target.employeeUUID AND source.projectUUID = target.projectUUID`.
 
@@ -418,6 +420,8 @@ If the link table has columns of its own, pass an entity instead of a table name
     );
 },
 ```
+
+A link table name may carry an alias, e.g. `via('employee_project ep')`: the generated conditions then refer to the link table as `"ep"`, and so must a [custom condition](#completely-custom-conditions) of `via()`.
 
 A link table is used in an `EXISTS` condition, not joined, so duplicate links never duplicate the related rows. With `One`, it returns the first linked row according to the ordering of the target:
 
@@ -527,7 +531,7 @@ An ordinary aggregate, without `GROUP BY`, returns one row even without matching
 
 ### Grouped aggregates
 
-`groupedBy()` groups the rows of an aggregate by columns, which replace those of earlier calls. Only then can `sortedBy()`, `limitedTo()` and `skipping()` be used, on the groups; `DEFAULT_ORDER` and `DEFAULT_LIMIT` still do not apply, so a grouped aggregate returns all groups in no particular order unless told otherwise. Select the grouped columns in `aggregate()` to see them in the result:
+`groupedBy()` groups the rows of an aggregate by columns, or by expressions given as a `Fragment`, which replace those of earlier calls. Only then can `sortedBy()`, `limitedTo()` and `skipping()` be used, on the groups; `DEFAULT_ORDER` and `DEFAULT_LIMIT` still do not apply, so a grouped aggregate returns all groups in no particular order unless told otherwise. Select the grouped columns in `aggregate()` to see them in the result:
 
 ```php
 Timesheets::aggregate(['"employeeUUID"', 'sum("hours") AS "hours"'])
@@ -562,6 +566,18 @@ class Employees extends AbstractRelentity
         },
     ];
 }
+```
+
+An expression is passed as a `Fragment`, rendered by the adapter of the query like the `Fragment`s of `matching()` and `sortedBy()`. To group by an expression that is also selected, name it in `aggregate()` and group by that name: PostgreSQL matches a grouped expression to a selected one only when both are written identically, and the parameters of the two are separate placeholders, `$1` and `$2`, which it does not consider identical:
+
+```php
+Timesheets::aggregate([new Fragment('date_trunc({#}, "date") AS "month"', ['month']), 'sum("hours") AS "hours"'])
+    ->groupedBy('month')                                          // GROUP BY ("month"), the selected expression
+    ->asTable();
+
+Timesheets::aggregate(['count(*) AS "days"'])
+    ->groupedBy(new Fragment('"hours" > {#}', [8]))               // GROUP BY ("hours" > $1), not selected
+    ->asTable();
 ```
 
 A source without related rows has no groups, so `hoursPerProject` and `topProject` are `null`, unlike an ungrouped aggregate, which always returns a row. `Many` of an ungrouped aggregate returns a list with that single row, e.g. `[['count' => 7]]`; use `One` or `Value` for it instead. Without a limit, a grouped target of `One` or `Value` fails as soon as a source has more than one group.
@@ -670,7 +686,7 @@ Such targets are built as declared, so planning them is up to you: a target star
 
 ### Completely custom conditions
 
-`Source::column()` refers to a column of the current row of the source, in any condition of a relation, and in the selected columns and the ordering of its target. It is a `Fragment`, so it is passed through a `{#::#}` placeholder, not `{#}`, which binds a value:
+`Source::column()` refers to a column of the current row of the source, in any condition of a relation, and in the selected columns, the ordering and the grouping of its target. It is a `Fragment`, so it is passed through a `{#::#}` placeholder, not `{#}`, which binds a value:
 
 ```php
 use F4\Relentity\Relation\Source;
@@ -692,7 +708,7 @@ A rule that only adds to the default condition belongs to the target, whose `mat
 // timesheet.date >= employee.hiredAt, in addition to the default employee.employeeUUID = timesheet.employeeUUID
 ```
 
-The selected columns and the ordering of the target accept it the same way, e.g. to add a value of the source to each related row, or to sort related rows by their distance from it:
+The selected columns, the ordering and the grouping of the target accept it the same way, e.g. to add a value of the source to each related row, to sort related rows by their distance from it, or to group them by weeks since hiring with `groupedBy(new Fragment('("timesheet"."date" - {#::#}) / 7', [Source::column('hiredAt')]))`:
 
 ```php
 use F4\DB\{Fragment, SelectExpressionCollection};
@@ -750,6 +766,87 @@ Employees::fetch()->with([
 ```
 
 A statement that uses `Source::column()` is meant to be the target of a relation. Executed on its own, it has no source row, and PostgreSQL rejects it with "missing FROM-clause entry".
+
+### Internal names of relations
+
+A relation is compiled into SQL that uses a few internal names: the alias of the source row, the alias of the wrapper around the target query, and the column that carries the related rows out of the join. Their values are listed under [Reserved names](#reserved-names), so that tables avoid them, but code should not spell them out: refer to them through the methods below, which keep working if a release changes the values. Refer to them the same way as to a column of the source, through a `{#::#}` placeholder:
+
+| Method | Refers to |
+|---|---|
+| `Source::column('employeeUUID')` | a column of the source row |
+| `Source::alias()` | the source row itself, e.g. `to_jsonb({#::#}.*)` for the whole row, or `AS {#::#}` in the generated SQL |
+| `Target::rows('timesheetCount')` | the result of a relation, as the source selects it: available in the `matching()` and `sortedBy()` of the source |
+| `Target::rows()` | the same column inside the join, unqualified, as in the generated SQL |
+| `Target::alias()` | the internal wrapper of the target query, as in `to_jsonb({#::#}.*)` in the generated SQL; see below |
+
+Refer to a single column of the source with `Source::column()`, not with `Source::alias()` followed by a column name.
+
+`Target::alias()` names a wrapper that Relentity creates around the target query of `One` and `Many`, a joined subquery, or, for `One` of an `aggregate()`, a scalar subquery. `Value` places its target in the join as is, without a wrapper, so its SQL does not contain `Target::alias()`. The wrapper exists only in the generated SQL, so the method is useful for reproducing it, e.g. in [tests](#testing-the-sql-of-relations).
+
+#### Filtering and sorting by a relation
+
+`Target::rows()` with the alias of a relation refers to the result of that relation in the query of the source, so the source can filter and sort its rows by it. The relation must be included, by `with()` or `DEFAULT_RELATIONS`, or PostgreSQL rejects the query with "missing FROM-clause entry":
+
+```php
+use F4\DB\{ConditionCollection, Fragment, OrderCollection};
+use F4\Relentity\Relation\Target;
+
+// employees with at least $minimum timesheets, the busiest first
+Employees::fetch()
+    ->with('timesheetCount')
+    ->matching(ConditionCollection::of(new Fragment('{#::#} >= {#}', [Target::rows('timesheetCount'), $minimum])))
+    ->sortedBy(new OrderCollection(new Fragment('{#::#} DESC', [Target::rows('timesheetCount')])), ['name' => 'asc']);
+
+// employees without timesheets
+Employees::fetch()->with('timesheets')->matching(['{#::#} IS NULL' => Target::rows('timesheets')]);
+```
+
+The value is the one the relation returns before PHP decodes it: a `Value` keeps the column type of its aggregate, while `One` and `Many` are `jsonb`, so a value inside them is read with the JSON operators of PostgreSQL, e.g. `({#::#}->>'hours')::numeric`. `Many` is `null`, not an empty list, without related rows.
+
+#### The whole source row
+
+`Source::alias()` refers to the source row as a whole, e.g. to add it to each related row as JSON:
+
+```php
+use F4\DB\{Fragment, SelectExpressionCollection};
+use F4\Relentity\Relation\Source;
+
+'timesheetsWithEmployee' => static function (): RelationInterface {
+    return Many::of(Timesheets::fetch()->selecting('timesheet.*', new SelectExpressionCollection(
+        new Fragment('to_jsonb({#::#}.*) AS "employee"', [Source::alias()]),
+    )));
+},
+```
+
+The row contains **every** column of the source table, including those that the source conceals, which is a value of the related row, not a column of the source, so `DEFAULT_CONCEALING` of the source does not remove it. Conceal it with a path into the related rows, e.g. `concealing('$.timesheetsWithEmployee.employee.passwordHash')`, or build the value from the columns that are needed, e.g. `jsonb_build_object('name', {#::#})` with `Source::column('name')`.
+
+#### Testing the SQL of relations
+
+A unit test that asserts the complete SQL of a relation writes the internal names with the same methods. Build the expected SQL as a `Fragment`, and render it with `getPreparedStatement()`, which substitutes the placeholders, escaped by the adapter, just like the query itself:
+
+```php
+use F4\DB\Fragment;
+use F4\Relentity\Relation\{Source, Target};
+
+// Timesheets declares 'employee' => One::of(Employees::class), and neither entity has other defaults
+public function testEmployeeOfATimesheet(): void
+{
+    $expected = new Fragment(
+        'SELECT "timesheet".*, {#::#} AS "employee" FROM "timesheet" '
+        . 'LEFT JOIN LATERAL (SELECT to_jsonb({#::#}.*) AS {#::#} FROM (SELECT "timesheet".*) AS {#::#} '
+        . 'CROSS JOIN LATERAL (SELECT "employee".* FROM "employee" WHERE ({#::#} = "employee"."employeeUUID") LIMIT 1) AS {#::#}) '
+        . 'AS "employee" ON true LIMIT 100',
+        [Target::rows('employee'), Target::alias(), Target::rows(), Source::alias(), Source::column('employeeUUID'), Target::alias()],
+    );
+
+    $this->assertSame(
+        $expected->getPreparedStatement()->query,
+        Timesheets::fetch()->with('employee')->asQuery()->getPreparedStatement()->query,
+    );
+}
+```
+
+The rest of the SQL, such as `LEFT JOIN LATERAL` and `to_jsonb()`, is ordinary generated SQL: a release that changes it lists the change. A small helper per kind of relation, e.g. `one($alias, $sourceTable, $targetQuery)`, keeps such tests short. A `Fragment` renders without parameters only when it has no `{#}` placeholders, so write the expected values of a parameterized query as `$1`, `$2`, as the prepared statement does.
 
 ## Adding or changing a row
 
@@ -979,9 +1076,9 @@ A `DBTransaction` runs every statement added to it through the adapter of the tr
 
 ## Supported API
 
-The methods documented here are the only supported and guaranteed contract of Relentity: the methods that start, shape and end a statement, the relations with `via()`, `Source::column()`, and the methods that describe a statement, such as `getTableName()` and `getPrimaryKey()`.
+The methods documented here are the only supported and guaranteed contract of Relentity: the methods that start, shape and end a statement, the relations with `via()`, `Source` and `Target`, and the methods that describe a statement, such as `getTableName()` and `getPrimaryKey()`.
 
-Constants are not part of that contract, apart from those that an entity declares to configure itself: `TABLE_NAME`, `PRIMARY_KEY`, `RELATIONS` and the `DEFAULT_` constants. Those that have a method, `TABLE_NAME` and `PRIMARY_KEY`, are better read through it, e.g. `$entity->getPrimaryKey()` rather than `Employees::PRIMARY_KEY`, since the methods are the supported accessors. The other public constants of Relentity's classes, such as names that appear in the generated SQL, are implementation details. Their names, values and visibility are ephemeral, and may change in any release without notice, so code that reads them, or spells their values out in SQL, can break on any update. Use the documented methods instead, e.g. `Source::column()` to refer to the source row.
+Constants are not part of that contract, apart from those that an entity declares to configure itself: `TABLE_NAME`, `PRIMARY_KEY`, `RELATIONS` and the `DEFAULT_` constants. Those that have a method, `TABLE_NAME` and `PRIMARY_KEY`, are better read through it, e.g. `$entity->getPrimaryKey()` rather than `Employees::PRIMARY_KEY`, since the methods are the supported accessors. The other public constants of Relentity's classes are implementation details. Their names, values and visibility are ephemeral, and may change in any release without notice, so code that reads them, or spells their values out in SQL, can break on any update. Use the documented methods instead, e.g. `Source::column()` to refer to the source row, and [`Source` and `Target`](#internal-names-of-relations) to refer to the internal names of relations, whose values are documented only so that tables can [avoid them](#reserved-names).
 
 What a method documents about its result is part of the contract, even when a constant also describes it: the `count` column returned by `count()` is guaranteed, while the constant that holds its name is not.
 
@@ -992,6 +1089,29 @@ Relations refer to tables by their names, so a few combinations of names produce
 - **Schema-qualified table names** are not supported: `TABLE_NAME = 'hr.employee'` is quoted as a single name. Select the schema with `DB_SCHEMA` of `F4\Config` instead.
 - **A relation alias** must differ from the table name of the entity, from tables added with `joinedWith()`, and from the selected columns. Otherwise PostgreSQL rejects the query (`table name "employee" specified more than once`), or f4php/db rejects the result (`Duplicate result column name`).
 - **A link table** of `via()` must differ from the table of the target. A table that links its own rows, such as a `node` table with a `parentId` column, is related with a plain condition, e.g. `Many::of(Nodes::class, ['nodeId' => 'parentId'])`.
+- **[Reserved names](#reserved-names)** must not be used for tables that take part in relations, see below.
+
+### Reserved names
+
+Relentity reserves these names for the SQL it generates for relations:
+
+| Name | Used for | Method |
+|---|---|---|
+| `___source___` | the alias of the current source row | `Source::alias()` |
+| `___subquery___` | the alias of the wrapper of the target query | `Target::alias()` |
+| `___relation_rows___` | the column that carries the related rows out of a relation | `Target::rows()` |
+
+**Do not give these names to tables, or to aliases of tables, that take part in relations.** A real table with a reserved name does not work as expected: inside a relation, a table named like the source row shadows it, so the conditions of the relation compare the table with itself and silently return wrong rows.
+
+Relentity rejects the plain names it knows before any SQL is generated: a relation whose target table, or link table of `via()`, has a reserved name throws an `InvalidArgumentException` that names the relation, the name and its role, e.g.:
+
+```
+Relation projects cannot use ___source___ as its link table name. That name shadows the internal alias for the current source row, so the relation cannot safely correlate its rows.
+```
+
+Everything else is the responsibility of the developer, as for any SQL that f4php/db builds without parsing it: a reserved name as a table or alias added with `joinedWith()`, as the alias of a relation, as a column, or anywhere in raw SQL is not detected. `Source::isReserved($name)` and `Target::isReserved($name)` tell whether a name is reserved.
+
+The same name is valid outside of relations, e.g. in a plain `fetch()` of an entity. A release that changes a reserved name lists the change; code that refers to the internal names through the methods keeps working.
 
 ## Reference
 
@@ -1018,7 +1138,7 @@ All of them mutate and return the entity. Remember to create cloned copies of Re
 | `limitedTo(?int $rows, ?int $skipping = null)` | `fetch()`, grouped `aggregate()` | replaces the limit, `null` removes it; optionally sets the offset |
 | `unlimited()` | `fetch()`, grouped `aggregate()` | removes the limit |
 | `skipping(int $rows)` | `fetch()`, grouped `aggregate()` | sets the offset |
-| `groupedBy(...$columns)` | `aggregate()` | replaces the grouping columns, see [Grouped aggregates](#grouped-aggregates) |
+| `groupedBy(...$columns)` | `aggregate()` | replaces the grouping columns or `Fragment` expressions, see [Grouped aggregates](#grouped-aggregates) |
 | `changeIfExists($key = null, $changes = null, $indexPredicate = null)` | `add()` | changes the existing row when `$key` conflicts, see [Adding or changing a row](#adding-or-changing-a-row) |
 | `ignoreIfExists($key = null, $indexPredicate = null)` | `add()` | skips a row when `$key` conflicts, see [Skipping existing rows](#skipping-existing-rows) |
 | `with(...$relations)` | `fetch()` | includes declared relations by alias, and defines relations for this query with `['alias' => callable]`; an array may contain both |
@@ -1070,4 +1190,8 @@ A condition is one of:
 | `['sourceColumn' => 'targetColumn', ...]` | differently named columns, the source side first, both non-empty names; several pairs are joined with `AND` |
 | `ConditionCollection` | a [custom condition](#completely-custom-conditions), used as is |
 
-`Source::column(string $column)` returns a `Fragment` that refers to a column of the current row of the source, for a `{#::#}` placeholder in a custom condition, or in the `matching()`, `selecting()` or `sortedBy()` of a target, see [Completely custom conditions](#completely-custom-conditions).
+`Source::column(string $column)` returns a `Fragment` that refers to a column of the current row of the source, for a `{#::#}` placeholder in a custom condition, or in the `matching()`, `selecting()`, `sortedBy()` or `groupedBy()` of a target, see [Completely custom conditions](#completely-custom-conditions).
+
+`Source::alias()`, `Target::alias()` and `Target::rows(?string $relation = null)` return `Fragment`s of the internal names of a relation: the source row as a whole, the internal wrapper of the target query, which `Value` does not create, and the result of a relation, which `Target::rows('alias')` makes available to the `matching()` and `sortedBy()` of the source. See [Internal names of relations](#internal-names-of-relations).
+
+`Source::isReserved(string $name)` and `Target::isReserved(string $name)` return whether a name is reserved for the source row, or for the target query and the related rows, see [Reserved names](#reserved-names).

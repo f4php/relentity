@@ -10,6 +10,7 @@ use F4\DB;
 use F4\DB\{
     ConditionCollection,
     Fragment,
+    FragmentInterface,
     OrderCollection,
     QueryBuilderInterface,
     SelectExpressionCollection,
@@ -37,6 +38,7 @@ array_values,
 implode,
 in_array,
 is_array,
+is_int,
 is_numeric,
 is_string
 ;
@@ -472,17 +474,19 @@ abstract class AbstractRelentity implements RelentityInterface
         return $this;
     }
     /**
-     * Groups the rows of an aggregate() by columns, which replace those of earlier calls.
+     * Groups the rows of an aggregate() by columns or expressions, which replace those of earlier calls.
+     * An expression is a Fragment, e.g. new Fragment('date_trunc({#}, "date")', ['month']), rendered
+     * with the adapter of the query like the Fragments of matching() and sortedBy().
      * Allows sortedBy(), limitedTo() and skipping() on the groups.
      */
-    public function groupedBy(string ...$columns): static
+    public function groupedBy(string|FragmentInterface ...$columns): static
     {
         if ($this->actionType !== ActionType::Aggregate) {
             throw new InvalidArgumentException(__FUNCTION__ . '() is not supported for intended action');
         }
         array_is_list($columns) or throw new InvalidArgumentException(__FUNCTION__ . '() does not accept named arguments');
         if ($columns === [] || in_array('', $columns, strict: true)) {
-            throw new InvalidArgumentException(__FUNCTION__ . '() requires non-empty column names');
+            throw new InvalidArgumentException(__FUNCTION__ . '() requires non-empty column names or expressions');
         }
         $this->groups = $columns;
         return $this;

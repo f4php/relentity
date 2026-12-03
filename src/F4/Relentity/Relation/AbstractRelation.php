@@ -7,12 +7,15 @@ namespace F4\Relentity\Relation;
 use InvalidArgumentException,
     RuntimeException;
 
+use Composer\Pcre\Regex;
+
 use F4\DB;
 use F4\DB\{
     ConditionCollection,
     Fragment,
     QueryBuilderInterface,
     Concealment\ConcealmentPath,
+    Reference\TableReferenceWithAlias,
 };
 use F4\Relentity\{
     ActionType,
@@ -28,15 +31,13 @@ array_map,
 array_values,
 in_array,
 is_array,
+mb_trim,
 is_string,
 is_subclass_of
 ;
 
 abstract class AbstractRelation implements RelationInterface
 {
-    final public const string RELATION_ROWS_ALIAS = '___relation_rows___'; // unique enough to avoid conflict with actual column names
-    final protected const string SUBQUERY_ALIAS = '___subquery___'; // unique enough to avoid conflict with actual table names
-    final public const string SOURCE_ALIAS = '___source___'; // unique enough to avoid conflict with actual table names
     protected const array SUPPORTED_ACTIONS = [
         ActionType::Fetch,
     ];
@@ -112,19 +113,24 @@ abstract class AbstractRelation implements RelationInterface
     /**
      * A copy of the target, filtered by the relation condition, or by the conditions of via()
      */
-    final protected function buildTarget(): RelentityInterface
+    final protected function buildTarget(string $alias): RelentityInterface
     {
         if (empty($this->source)) {
             throw new RuntimeException('Cannot determine source relentity, a withSource() call on relation instance is required');
         }
+        $this->rejectReservedNames($alias);
         $target = clone ($this->target);
         if (!empty($this->viaEntity)) {
-            $viaTable = $this->viaEntity instanceof RelentityInterface ? $this->viaEntity->getTableName() : $this->viaEntity;
+            // the conditions refer to the link table by its visible name: the alias of 'employee_project ep'
+            $viaTable = match ($this->viaEntity instanceof RelentityInterface) {
+                true => $this->viaEntity->getTableName(),
+                default => self::resolveLinkTable($this->viaEntity),
+            };
             $linkCondition = ConditionCollection::of(
                 static::buildJoinCondition(                        // source.col = link.col
                     condition: $this->viaSourceCondition,
                     defaultColumns: (array) $this->source->getPrimaryKey(),
-                    sourceAlias: self::SOURCE_ALIAS,
+                    fromSourceRow: true,
                     targetAlias: $viaTable,
                 ),
                 static::buildJoinCondition(                        // link.col = target.col
@@ -142,7 +148,7 @@ abstract class AbstractRelation implements RelationInterface
             $target->matching(static::buildJoinCondition(
                 condition: $this->relationCondition,
                 defaultColumns: $this->getDefaultConditionColumns($target),
-                sourceAlias: self::SOURCE_ALIAS,
+                fromSourceRow: true,
                 targetAlias: $target->getTableName(),
             ));
         }
@@ -152,16 +158,52 @@ abstract class AbstractRelation implements RelationInterface
     public function appendSelectExpression(QueryBuilderInterface $query, string $alias): QueryBuilderInterface
     {
         return $query->select(
-            new Fragment('{#::#}.{#::#} AS {#::#}', [
-                $query->escapeIdentifier($alias),
-                $query->escapeIdentifier(self::RELATION_ROWS_ALIAS),
+            new Fragment('{#::#} AS {#::#}', [
+                Target::rows($alias),
                 $query->escapeIdentifier($alias),
             ]),
         );
     }
     /**
+     * Rejects a target table or a link table whose name is reserved by Relentity, see "Reserved names" in the README.
+     * Only these plain names are checked: names that joins, relations or raw SQL introduce are the responsibility of the user.
+     */
+    private function rejectReservedNames(string $alias): void
+    {
+        $names = ['target table name' => $this->target->getTableName()];
+        if (!empty($this->viaEntity)) {
+            $names['link table name'] = match ($this->viaEntity instanceof RelentityInterface) {
+                true => $this->viaEntity->getTableName(),
+                default => self::resolveLinkTable($this->viaEntity),
+            };
+        }
+        foreach ($names as $role => $name) {
+            $reason = match (true) {
+                Source::isReserved($name) => 'That name shadows the internal alias for the current source row, so the relation cannot safely correlate its rows.',
+                Target::isReserved($name) => 'That name is reserved for the internal names of relations, so the relation cannot be built safely.',
+                default => null,
+            };
+            if ($reason !== null) {
+                throw new InvalidArgumentException("Relation {$alias} cannot use {$name} as its {$role}. {$reason}");
+            }
+        }
+    }
+    /**
+     * The name under which a link table given as a string is visible: the alias of 'employee_project ep',
+     * parsed the way f4php/db parses a table reference, or the string itself
+     */
+    private static function resolveLinkTable(string $table): string
+    {
+        $match = Regex::match('/' . TableReferenceWithAlias::IDENTIFIER_PATTERN . '$/Anu', mb_trim($table));
+        return match ($match->matched) {
+            false => $table,
+            default => ($match->matches['alias'] ?? '') !== '' ? $match->matches['alias'] : $match->matches['table'],
+        };
+    }
+    /**
      * Compares columns of the source with columns of the target: a column of the same name on both sides,
-     * an array that maps source columns to target columns, or by default each of $defaultColumns
+     * an array that maps source columns to target columns, or by default each of $defaultColumns.
+     * The source side is the current row of the source with $fromSourceRow, otherwise $sourceAlias.
      * @param list<string> $defaultColumns
      */
     final protected static function buildJoinCondition(
@@ -169,6 +211,7 @@ abstract class AbstractRelation implements RelationInterface
         array $defaultColumns,
         ?string $sourceAlias = null,
         ?string $targetAlias = null,
+        bool $fromSourceRow = false,
     ): ConditionCollection {
         if ($condition instanceof ConditionCollection) {
             return $condition;
@@ -199,7 +242,7 @@ abstract class AbstractRelation implements RelationInterface
         };
         return ConditionCollection::of(...array_map(
             static fn(string $sourceColumn, string $targetColumn): Fragment => new Fragment('{#::#} = {#::#}', [
-                $columnFn($sourceColumn, $sourceAlias),
+                $fromSourceRow ? Source::column($sourceColumn) : $columnFn($sourceColumn, $sourceAlias),
                 $columnFn($targetColumn, $targetAlias),
             ]),
             array_keys($pairs),
@@ -215,15 +258,16 @@ abstract class AbstractRelation implements RelationInterface
         ?QueryBuilderInterface $targetQuery = null, // null when $rows contains the target itself
     ): QueryBuilderInterface {
         $rowsQuery = DB::select($rows)
-            ->from([
-                self::SOURCE_ALIAS => DB::select(new Fragment('{#::#}.*', [
+            ->from(new Fragment('({#::#}) AS {#::#}', [
+                DB::select(new Fragment('{#::#}.*', [
                     DB::escapeIdentifier($sourceTableName),
-                ]))
-            ]);
+                ])),
+                Source::alias(),
+            ]));
         if ($targetQuery !== null) {
             $rowsQuery->crossJoinLateral(new Fragment('({#::#}) AS {#::#}', [
                 $targetQuery,
-                DB::escapeIdentifier(self::SUBQUERY_ALIAS),
+                Target::alias(),
             ]));
         }
         return $query

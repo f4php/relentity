@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace F4\Relentity\Relation;
 
-use F4\DB;
 use F4\DB\{
     Fragment,
     QueryBuilderInterface,
@@ -25,7 +24,7 @@ class One extends AbstractRelation implements RelationInterface {
     ];
 
     public function appendJoinExpression(QueryBuilderInterface $query, string $alias): QueryBuilderInterface {
-        $target = $this->buildTarget();
+        $target = $this->buildTarget($alias);
         if ($target->getActionType() === ActionType::Aggregate) {
             // a scalar subquery: PostgreSQL rejects an aggregate that returns more than one row,
             // instead of silently duplicating the source row
@@ -34,10 +33,10 @@ class One extends AbstractRelation implements RelationInterface {
                 alias: $alias,
                 sourceTableName: $this->source->getTableName(),
                 rows: new Fragment('(SELECT to_jsonb({#::#}.*) FROM ({#::#}) AS {#::#}) AS {#::#}', [
-                    DB::escapeIdentifier(self::SUBQUERY_ALIAS),
+                    Target::alias(),
                     $target->asQuery(),
-                    DB::escapeIdentifier(self::SUBQUERY_ALIAS),
-                    DB::escapeIdentifier(self::RELATION_ROWS_ALIAS),
+                    Target::alias(),
+                    Target::rows(),
                 ]),
             );
         }
@@ -46,8 +45,8 @@ class One extends AbstractRelation implements RelationInterface {
             alias: $alias,
             sourceTableName: $this->source->getTableName(),
             rows: new Fragment('to_jsonb({#::#}.*) AS {#::#}', [
-                DB::escapeIdentifier(self::SUBQUERY_ALIAS),
-                DB::escapeIdentifier(self::RELATION_ROWS_ALIAS),
+                Target::alias(),
+                Target::rows(),
             ]),
             targetQuery: $target->limitedTo(1)->asQuery(),
         );
