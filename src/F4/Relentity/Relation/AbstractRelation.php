@@ -21,9 +21,11 @@ use F4\Relentity\{
 };
 
 use function
-array_key_first,
-count,
-current,
+array_all,
+array_combine,
+array_keys,
+array_map,
+array_values,
 in_array,
 is_array,
 is_string,
@@ -99,12 +101,13 @@ abstract class AbstractRelation implements RelationInterface
         return $this;
     }
     /**
-     * The column compared on both sides when of() has no condition: by default the primary key
+     * The columns compared on both sides when of() has no condition: by default the primary key
      * of the source, i.e. the target rows belong to the source
+     * @return list<string>
      */
-    protected function getDefaultConditionColumn(RelentityInterface $target): string
+    protected function getDefaultConditionColumns(RelentityInterface $target): array
     {
-        return $this->source->getPrimaryKey();
+        return (array) $this->source->getPrimaryKey();
     }
     /**
      * A copy of the target, filtered by the relation condition, or by the conditions of via()
@@ -120,15 +123,13 @@ abstract class AbstractRelation implements RelationInterface
             $linkCondition = ConditionCollection::of(
                 static::buildJoinCondition(                        // source.col = link.col
                     condition: $this->viaSourceCondition,
-                    defaultSourceColumn: $this->source->getPrimaryKey(),
-                    defaultTargetColumn: $this->source->getPrimaryKey(),
+                    defaultColumns: (array) $this->source->getPrimaryKey(),
                     sourceAlias: static::SOURCE_ALIAS,
                     targetAlias: $viaTable,
                 ),
                 static::buildJoinCondition(                        // link.col = target.col
                     condition: $this->viaTargetCondition,
-                    defaultSourceColumn: $target->getPrimaryKey(),
-                    defaultTargetColumn: $target->getPrimaryKey(),
+                    defaultColumns: (array) $target->getPrimaryKey(),
                     sourceAlias: $viaTable,
                     targetAlias: $target->getTableName(),
                 ),
@@ -138,11 +139,9 @@ abstract class AbstractRelation implements RelationInterface
                 default => DB::select(1)->from($this->viaEntity)->where($linkCondition),
             }]);
         } else {
-            $defaultColumn = $this->getDefaultConditionColumn($target);
             $target->matching(static::buildJoinCondition(
                 condition: $this->relationCondition,
-                defaultSourceColumn: $defaultColumn,
-                defaultTargetColumn: $defaultColumn,
+                defaultColumns: $this->getDefaultConditionColumns($target),
                 sourceAlias: static::SOURCE_ALIAS,
                 targetAlias: $target->getTableName(),
             ));
@@ -160,10 +159,14 @@ abstract class AbstractRelation implements RelationInterface
             ]),
         );
     }
+    /**
+     * Compares columns of the source with columns of the target: a column of the same name on both sides,
+     * an array that maps source columns to target columns, or by default each of $defaultColumns
+     * @param list<string> $defaultColumns
+     */
     final protected static function buildJoinCondition(
         null|string|array|ConditionCollection $condition,
-        string $defaultSourceColumn,
-        string $defaultTargetColumn,
+        array $defaultColumns,
         ?string $sourceAlias = null,
         ?string $targetAlias = null,
     ): ConditionCollection {
@@ -173,29 +176,35 @@ abstract class AbstractRelation implements RelationInterface
         if (
             is_array($condition)
             && (
-                count($condition) !== 1
-                || !is_string($key = array_key_first($condition)) || $key === ''
-                || !is_string($value = current($condition)) || $value === ''
+                $condition === []
+                || !array_all(
+                    $condition,
+                    static fn(mixed $target, int|string $source): bool => is_string($source) && $source !== '' && is_string($target) && $target !== '',
+                )
             )
         ) {
-            throw new InvalidArgumentException('Condition as array must contain exactly one array key with one value, both non-empty column names');
+            throw new InvalidArgumentException('Condition as array must map non-empty source column names to non-empty target column names');
         }
         if ($condition === '') {
             throw new InvalidArgumentException('Condition as string must be a non-empty column name');
         }
-        [$sourceColumn, $targetColumn] = match (true) {
-            is_array($condition) => [array_key_first($condition), current($condition)],
-            $condition === null => [$defaultSourceColumn, $defaultTargetColumn],
-            default => [$condition, $condition],
+        $pairs = match (true) {
+            is_array($condition) => $condition,
+            $condition === null => array_combine($defaultColumns, $defaultColumns),
+            default => [$condition => $condition],
         };
         $columnFn = fn(string $column, ?string $alias): Fragment => match (empty($alias)) {
             true => new Fragment('{#::#}', [DB::escapeIdentifier($column)]),
             default => new Fragment('{#::#}.{#::#}', [DB::escapeIdentifier($alias), DB::escapeIdentifier($column)]),
         };
-        return ConditionCollection::of(new Fragment('{#::#} = {#::#}', [
-            $columnFn($sourceColumn, $sourceAlias),
-            $columnFn($targetColumn, $targetAlias),
-        ]));
+        return ConditionCollection::of(...array_map(
+            static fn(string $sourceColumn, string $targetColumn): Fragment => new Fragment('{#::#} = {#::#}', [
+                $columnFn($sourceColumn, $sourceAlias),
+                $columnFn($targetColumn, $targetAlias),
+            ]),
+            array_keys($pairs),
+            array_values($pairs),
+        ));
     }
 
     final protected static function buildJoinLateralQuery(

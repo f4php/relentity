@@ -17,6 +17,8 @@ use F4\Tests\DB\BacktickAdapter;
 use F4\Relentity\Relation\{Many, ManyToMany, One, RelationInterface, Value};
 use F4\Tests\Relentity\Fixtures\{
     Account,
+    Assignment,
+    AssignmentNote,
     BareEmployee,
     CycleA,
     DefaultRelationEmployee,
@@ -501,7 +503,6 @@ final class RelationTest extends TestCase
     {
         return [
             'a list' => [['a', 'b']],
-            'more than one pair' => [['a' => 'b', 'c' => 'd']],
             'an empty array' => [[]],
             'a value that is not a string' => [['a' => 1]],
             'a numeric key' => [[2 => 'id']],
@@ -529,7 +530,7 @@ final class RelationTest extends TestCase
     public function testInvalidCondition(array $condition): void
     {
         $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage('Condition as array must contain exactly one array key with one value');
+        $this->expectExceptionMessage('Condition as array must map non-empty source column names to non-empty target column names');
         BareEmployee::fetch()->with(['x' => fn() => Many::of(Plain::class, $condition)])->asQuery();
     }
 
@@ -537,8 +538,69 @@ final class RelationTest extends TestCase
     public function testInvalidViaCondition(array $condition): void
     {
         $this->expectException(InvalidArgumentException::class);
-        $this->expectExceptionMessage('Condition as array must contain exactly one array key with one value');
+        $this->expectExceptionMessage('Condition as array must map non-empty source column names to non-empty target column names');
         BareEmployee::fetch()->with(['x' => fn() => Many::of(Plain::class)->via('link', null, $condition)])->asQuery();
+    }
+
+    private const string ASSIGNMENT_KEY = '"___source___"."employeeUUID" = "%1$s"."employeeUUID" AND "___source___"."projectUUID" = "%1$s"."projectUUID"';
+
+    private static function assignmentWith(string $alias, string $join): string
+    {
+        return sprintf('SELECT "assignment".*, "%1$s"."___relation_rows___" AS "%1$s" FROM "assignment" %2$s LIMIT 100', $alias, $join);
+    }
+
+    public function testCompositePrimaryKeyOfTheSourceComparesEveryColumn(): void
+    {
+        $this->assertSame(
+            self::assignmentWith('notes', self::many('notes', 'assignment', sprintf('SELECT "assignment_note".* FROM "assignment_note" WHERE (%s) LIMIT 100', sprintf(self::ASSIGNMENT_KEY, 'assignment_note')))),
+            Assignment::fetch()->with('notes')->asSQL(),
+        );
+    }
+
+    public function testCompositePrimaryKeyOfTheTargetComparesEveryColumn(): void
+    {
+        $this->assertSame(
+            sprintf(
+                'SELECT "assignment_note".*, "assignment"."___relation_rows___" AS "assignment" FROM "assignment_note" %s LIMIT 100',
+                self::one('assignment', 'assignment_note', sprintf('SELECT "assignment".* FROM "assignment" WHERE (%s) LIMIT 1', sprintf(self::ASSIGNMENT_KEY, 'assignment'))),
+            ),
+            AssignmentNote::fetch()->with('assignment')->asSQL(),
+        );
+    }
+
+    public function testCompositePrimaryKeyOfTheSourceThroughALinkTable(): void
+    {
+        $this->assertSame(
+            self::assignmentWith('skills', self::many('skills', 'assignment', sprintf(
+                'SELECT "skill".* FROM "skill" WHERE EXISTS(SELECT 1 FROM "assignment_skill" WHERE ((%s) AND ("assignment_skill"."skillUUID" = "skill"."skillUUID"))) LIMIT 100',
+                sprintf(self::ASSIGNMENT_KEY, 'assignment_skill'),
+            ))),
+            Assignment::fetch()->with('skills')->asSQL(),
+        );
+    }
+
+    public function testSingleColumnPrimaryKeyOfATargetRelatedToACompositeSource(): void
+    {
+        $this->assertSame(
+            self::assignmentWith('employee', self::one('employee', 'assignment', sprintf(self::EMPLOYEE_TARGET, '("___source___"."employeeUUID" = "employee"."employeeUUID")', 1))),
+            Assignment::fetch()->with('employee')->asSQL(),
+        );
+    }
+
+    public function testConditionMapsSeveralColumns(): void
+    {
+        $this->assertSame(
+            self::employeeWith('x', self::many('x', 'employee', 'SELECT "assignment_note".* FROM "assignment_note" WHERE ("___source___"."employeeUUID" = "assignment_note"."authorUUID" AND "___source___"."name" = "assignment_note"."authorName") LIMIT 100')),
+            BareEmployee::fetch()->with(['x' => fn() => Many::of(AssignmentNote::class, ['employeeUUID' => 'authorUUID', 'name' => 'authorName'])])->asSQL(),
+        );
+    }
+
+    public function testViaConditionMapsSeveralColumns(): void
+    {
+        $this->assertStringContainsString(
+            'EXISTS(SELECT 1 FROM "link" WHERE (("___source___"."employeeUUID" = "link"."employeeUUID") AND ("link"."a" = "plain"."a" AND "link"."b" = "plain"."b")))',
+            BareEmployee::fetch()->with(['x' => fn() => Many::of(Plain::class)->via('link', null, ['a' => 'a', 'b' => 'b'])])->asSQL(),
+        );
     }
 
     public static function invalidDeclarationProvider(): array

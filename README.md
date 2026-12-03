@@ -80,6 +80,18 @@ class Employees extends AbstractRelentity
 }
 ```
 
+A composite primary key is a list of its columns, e.g. for a link table:
+
+```php
+class Assignments extends AbstractRelentity
+{
+    public const string TABLE_NAME = 'employee_project';
+    public const array PRIMARY_KEY = ['employeeUUID', 'projectUUID'];
+}
+```
+
+`getPrimaryKey()` returns the key as declared, a string or a list, and relations compare [every column](#join-conditions) of a composite key.
+
 Every statement starts with a static method, is shaped by chained methods, and ends with a method that executes it:
 
 ```php
@@ -90,11 +102,12 @@ Employees::aggregate(['min("hiredAt") AS "first"', 'max("hiredAt") AS "last"'])-
 
 Employees::add(['name' => 'Eve', 'email' => 'eve@example.com'])->asRow();        // the inserted row
 Employees::add(['name' => 'Eve', 'email' => 'eve@example.com'])->changeIfExists('email')->asRow();   // inserted, or the existing row changed
+Employees::add(['name' => 'Eve', 'email' => 'eve@example.com'])->ignoreIfExists('email')->asRow();   // inserted, or null when it exists
 Employees::change(['enabled' => false])->matching(['employeeUUID' => $uuid])->execute();
 Employees::remove()->matching(['employeeUUID' => $uuid])->execute();
 ```
 
-`change()` ignores `limitedTo()`, `skipping()` and `sortedBy()`: it changes **every** row that matches its conditions, so narrow the rows with `matching()`, e.g. by the primary key. See [Shaping a statement](#shaping-a-statement) for the other combinations, and [Adding or changing a row](#adding-or-changing-a-row) for `changeIfExists()`.
+`change()` ignores `limitedTo()`, `skipping()` and `sortedBy()`: it changes **every** row that matches its conditions, so narrow the rows with `matching()`, e.g. by the primary key. See [Shaping a statement](#shaping-a-statement) for the other combinations, and [Adding or changing a row](#adding-or-changing-a-row) for `changeIfExists()` and `ignoreIfExists()`.
 
 Nothing is executed until the last call, and `asQuery()` or `asSQL()` return the statement instead. When a statement is executed, values are bound as parameters. `asSQL()` renders them, escaped, into the SQL for inspection, and the PostgreSQL adapter may open a connection to escape them. To see the SQL with its placeholders, use the prepared statement:
 
@@ -305,6 +318,8 @@ Without a condition, a relation follows the naming convention of the primary key
 | `Many::of(Target::class)` | `source.<source key> = target.<source key>` | the source "has many" targets |
 | `One::of(Target::aggregate(...))`, `Value::of(...)` | `source.<source key> = target.<source key>` | a summary of the targets of the source |
 
+With a composite primary key, the condition compares each of its columns, joined with `AND`: `source.employeeUUID = target.employeeUUID AND source.projectUUID = target.projectUUID`.
+
 The second argument of `of()` changes the columns:
 
 ```php
@@ -322,7 +337,13 @@ The second argument of `of()` changes the columns:
 },
 ```
 
-In the array form the key is always the column of the source and the value is the column of the target. As `manager` and `reports` show, the source and the target may be the same table.
+In the array form the key is always the column of the source and the value is the column of the target. As `manager` and `reports` show, the source and the target may be the same table. Several pairs compare several columns, joined with `AND`, e.g. for a composite foreign key:
+
+```php
+'assignment' => static function (): RelationInterface {
+    return One::of(Assignments::class, ['employeeUUID' => 'employeeUUID', 'assignedProjectUUID' => 'projectUUID']);
+},
+```
 
 With the common schema convention of an `id` primary key and `<table>_id` foreign keys, every relation names its columns:
 
@@ -383,7 +404,7 @@ With `via()`, the condition passed to `of()` is ignored: the second and the thir
 },
 ```
 
-If the link table has columns of its own, pass an entity instead of a table name: its `DEFAULT_WHERE` and its `matching()` conditions then filter the links.
+If the link table has columns of its own, pass an entity instead of a table name: its `DEFAULT_WHERE` and its `matching()` conditions then filter the links. The primary key of a link entity is not used by `via()`, which compares the keys of the source and of the target, so it may be a [composite key](#quick-start) of both.
 
 ```php
 'verifiedSkills' => static function (): RelationInterface {
@@ -735,6 +756,24 @@ Employees::add(['email' => $email, 'name' => $name])->changeIfExists('email', in
 
 Every key column must be among the inserted columns, `$changes` must not be empty, and when `$changes` is `null` there must be inserted columns other than the key and the primary key; `changeIfExists()` throws an `InvalidArgumentException` otherwise. With several rows, `add([[...], [...]])`, the default changes are taken from the columns of the first row, and PostgreSQL rejects the statement when two of its rows have the same key.
 
+### Skipping existing rows
+
+`ignoreIfExists()` inserts only the rows whose key does not exist yet, and leaves the existing rows as they are. It renders `ON CONFLICT ... DO NOTHING`, and takes the same `$key` and `$indexPredicate` as `changeIfExists()`:
+
+```php
+public function ignoreIfExists(string|array|null $key = null, ?string $indexPredicate = null): static
+```
+
+It suits link tables, whose rows consist of the key alone, so there is nothing to change:
+
+```php
+Assignments::add(['employeeUUID' => $employee, 'projectUUID' => $project])->ignoreIfExists()->asRow();
+// INSERT INTO "employee_project" ("employeeUUID", "projectUUID") VALUES ($1, $2)
+// ON CONFLICT ("employeeUUID", "projectUUID") DO NOTHING RETURNING *
+```
+
+`RETURNING` returns only the inserted rows, so `asRow()` returns `null` when the row already exists, and `asTable()` returns fewer rows than were added. Unlike `changeIfExists()`, several rows with the same key in one statement are accepted, and only the first of them is inserted. The last call of `changeIfExists()` or `ignoreIfExists()` wins.
+
 ## Joining tables
 
 Relations add data to each row without filtering the rows. To filter the rows of an entity by another table, join it with `joinedWith()`, which is supported by `fetch()` only. A string condition is a column of the same name in both tables (`USING`), anything else is an `ON` condition:
@@ -935,13 +974,14 @@ All of them mutate and return the entity. Remember to create cloned copies of Re
 | `skipping(int $rows)` | `fetch()`, grouped `aggregate()` | sets the offset |
 | `groupedBy(...$columns)` | `aggregate()` | replaces the grouping columns, see [Grouped aggregates](#grouped-aggregates) |
 | `changeIfExists($key = null, $changes = null, $indexPredicate = null)` | `add()` | changes the existing row when `$key` conflicts, see [Adding or changing a row](#adding-or-changing-a-row) |
+| `ignoreIfExists($key = null, $indexPredicate = null)` | `add()` | skips a row when `$key` conflicts, see [Skipping existing rows](#skipping-existing-rows) |
 | `with(...$relations)` | `fetch()` | includes declared relations by alias, and defines relations for this query with `['alias' => callable]`; an array may contain both |
 | `without(...$relations)` | `fetch()` | excludes relations by alias, default ones included |
 | `joinedWith($table, $condition = null, $method = 'join')` | `fetch()` | joins a table or a subquery, see [Joining tables](#joining-tables) |
 | `concealing(...$columns)` | all except `aggregate()`, which throws | conceals result keys or paths, `$.alias.column` for related rows |
 | `revealing(...$columns)` | all except `aggregate()`, which throws | reveals keys or paths concealed by default |
 
-`selecting()`, `with()`, `without()` and `joinedWith()` throw an `InvalidArgumentException` for any other statement, and so do `groupedBy()` for any statement other than `aggregate()`, `changeIfExists()` for any statement other than `add()`, `concealing()` and `revealing()` for `aggregate()`, `sortedBy()`, `limitedTo()` and `skipping()` for an `aggregate()` that is not grouped, and `limitedTo()` and `skipping()` for `remove()`.
+`selecting()`, `with()`, `without()` and `joinedWith()` throw an `InvalidArgumentException` for any other statement, and so do `groupedBy()` for any statement other than `aggregate()`, `changeIfExists()` and `ignoreIfExists()` for any statement other than `add()`, `concealing()` and `revealing()` for `aggregate()`, `sortedBy()`, `limitedTo()` and `skipping()` for an `aggregate()` that is not grouped, and `limitedTo()` and `skipping()` for `remove()`.
 
 The other combinations are accepted, but have no effect: `change()` ignores `sortedBy()`, `limitedTo()` and `skipping()`, `remove()` ignores `sortedBy()`, `add()` ignores `matching()`, `sortedBy()`, `limitedTo()` and `skipping()`, and `unlimited()` has no effect on statements other than `fetch()` and grouped `aggregate()`. See the [warning about `change()`](#quick-start).
 
@@ -960,6 +1000,7 @@ Methods of the query builder returned by `asQuery()` that resemble these behave 
 | `asQuery($columns = null, ?string $returning = null)` | `QueryBuilderInterface` | builds the statement without executing it; `$columns` replace the selected columns of `fetch()`, `$returning` replaces `DEFAULT_RETURNING` of `add()`, `change()` and `remove()`, and `null` keeps either |
 | `asSQL()` | `string` | builds the statement and returns its SQL |
 | `getConcealedColumns()` | `list<string>` | the resolved concealment configuration, relation paths included, empty for `aggregate()`; applied only to the rows of executed `fetch()` and write statements |
+| `getPrimaryKey()` | `string\|array` | `PRIMARY_KEY` as declared: a column name, or the list of columns of a composite key |
 | `allowsStrictConcealment()` | `bool` | whether the statement returns full rows, so that `DB_STRICT_CONCEAL` rejects a missing concealed key; `false` when it, or a related `fetch()` target at any depth, selects only some of the columns, or a write has a custom `RETURNING` |
 
 ### Relations
@@ -978,5 +1019,5 @@ A condition is one of:
 |---|---|
 | `null` | the [default](#join-conditions) |
 | `'column'` | the same column on both sides, a non-empty name |
-| `['sourceColumn' => 'targetColumn']` | differently named columns, the source side first, both non-empty names |
+| `['sourceColumn' => 'targetColumn', ...]` | differently named columns, the source side first, both non-empty names; several pairs are joined with `AND` |
 | `ConditionCollection` | a [custom condition](#completely-custom-conditions), used as is |

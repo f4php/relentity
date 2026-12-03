@@ -19,7 +19,7 @@ interface RelentityInterface {
     // Must be redefined by every child, checked in the constructor. A self-referencing
     // constant here would make PHP fail to instantiate children with closures in their constants
     public const string TABLE_NAME = '';
-    public const string PRIMARY_KEY = '';
+    public const string|array PRIMARY_KEY = ''; // a column name, or a list of column names of a composite key
     public const array DEFAULT_RELATIONS = [];
     final public const string COUNT_ALIAS = 'count';
     public static function add(array $values): static;
@@ -39,9 +39,10 @@ interface RelentityInterface {
     public function execute(): void;
     public function getActionType(): ActionType;
     public function getConcealedColumns(): array;
-    public function getPrimaryKey(): string;
+    public function getPrimaryKey(): string|array;
     public function getTableName(): string;
     public function groupedBy(string ...$columns): static;
+    public function ignoreIfExists(string|array|null $key = null, ?string $indexPredicate = null): static;
     public function joinedWith(string|array $table, null|string|array|ConditionCollection $condition = null, string $method='join'): static;
     public function limitedTo(?int $rows, ?int $skipping = null): static;
     public function matching(array|ConditionCollection ...$filters): static;

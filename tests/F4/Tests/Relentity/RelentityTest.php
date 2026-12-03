@@ -15,7 +15,12 @@ use F4\Relentity\{ActionType, RelentityInterface};
 use F4\Relentity\Exception\RelentityException;
 use F4\Tests\DB\FixtureAdapter;
 use F4\Tests\Relentity\Fixtures\{
+    Assignment,
+    DuplicatePrimaryKey,
+    EmptyColumnPrimaryKey,
+    EmptyPrimaryKeyList,
     Employee,
+    MappedPrimaryKey,
     NoPrimaryKey,
     NoReturning,
     NoTableName,
@@ -376,6 +381,10 @@ final class RelentityTest extends TestCase
         return [
             'missing TABLE_NAME' => [static fn() => NoTableName::fetch(), RelentityException::class, 'must define TABLE_NAME'],
             'missing PRIMARY_KEY' => [static fn() => NoPrimaryKey::fetch(), RelentityException::class, 'must define PRIMARY_KEY'],
+            'an empty list as PRIMARY_KEY' => [static fn() => EmptyPrimaryKeyList::fetch(), RelentityException::class, 'must define PRIMARY_KEY'],
+            'PRIMARY_KEY that maps names' => [static fn() => MappedPrimaryKey::fetch(), RelentityException::class, '::PRIMARY_KEY must be a column name, or a list of distinct column names'],
+            'PRIMARY_KEY with an empty column' => [static fn() => EmptyColumnPrimaryKey::fetch(), RelentityException::class, '::PRIMARY_KEY must be a column name, or a list of distinct column names'],
+            'PRIMARY_KEY with a repeated column' => [static fn() => DuplicatePrimaryKey::fetch(), RelentityException::class, '::PRIMARY_KEY must be a column name, or a list of distinct column names'],
             'unknown DEFAULT_RELATIONS entry' => [static fn() => UnknownDefaultRelation::fetch(), InvalidArgumentException::class, 'Relation missing undefined'],
             'add without values' => [static fn() => Plain::add([]), InvalidArgumentException::class, 'Missing data for add action'],
             'change without changes' => [static fn() => Plain::change([]), InvalidArgumentException::class, 'Missing data for change action'],
@@ -412,6 +421,7 @@ final class RelentityTest extends TestCase
             'limitedTo' => [static fn(RelentityInterface $entity) => $entity->limitedTo(1), ['count', 'remove']],
             'skipping' => [static fn(RelentityInterface $entity) => $entity->skipping(1), ['count', 'remove']],
             'changeIfExists' => [static fn(RelentityInterface $entity) => $entity->changeIfExists('a', ['a' => 1]), ['fetch', 'count', 'grouped count', 'change', 'remove']],
+            'ignoreIfExists' => [static fn(RelentityInterface $entity) => $entity->ignoreIfExists('a'), ['fetch', 'count', 'grouped count', 'change', 'remove']],
         ];
         $cases = [];
         foreach ($methods as $method => [$call, $unsupported]) {
@@ -654,6 +664,14 @@ final class RelentityTest extends TestCase
                 static fn() => Plain::add(['a' => 'x', 'b' => 1])->changeIfExists('a', indexPredicate: '"deleted" = false'),
                 'INSERT INTO "plain" ("a", "b") VALUES (\'x\', 1) ON CONFLICT ("a") WHERE "deleted" = false DO UPDATE SET "b" = EXCLUDED."b" RETURNING *',
             ],
+            'a composite primary key' => [
+                static fn() => Assignment::add(['employeeUUID' => 'e1', 'projectUUID' => 'p1', 'role' => 'lead'])->changeIfExists(),
+                'INSERT INTO "assignment" ("employeeUUID", "projectUUID", "role") VALUES (\'e1\', \'p1\', \'lead\') ON CONFLICT ("employeeUUID", "projectUUID") DO UPDATE SET "role" = EXCLUDED."role" RETURNING *',
+            ],
+            'a key column does not change any column of a composite primary key' => [
+                static fn() => Assignment::add(['employeeUUID' => 'e1', 'projectUUID' => 'p1', 'slot' => 3, 'role' => 'lead'])->changeIfExists('slot'),
+                'INSERT INTO "assignment" ("employeeUUID", "projectUUID", "slot", "role") VALUES (\'e1\', \'p1\', 3, \'lead\') ON CONFLICT ("slot") DO UPDATE SET "role" = EXCLUDED."role" RETURNING *',
+            ],
             'a second call replaces the first' => [
                 static fn() => Plain::add(['a' => 'x', 'b' => 1])->changeIfExists('b', indexPredicate: 'true')->changeIfExists('a'),
                 'INSERT INTO "plain" ("a", "b") VALUES (\'x\', 1) ON CONFLICT ("a") DO UPDATE SET "b" = EXCLUDED."b" RETURNING *',
@@ -695,6 +713,7 @@ final class RelentityTest extends TestCase
             'an empty key column' => [static fn() => Plain::add(['a' => 1])->changeIfExists(['a', '']), 'changeIfExists() requires a non-empty list of key columns'],
             'a key column that is not a string' => [static fn() => Plain::add(['a' => 1])->changeIfExists(['a', 1]), 'changeIfExists() requires a non-empty list of key columns'],
             'a key that maps names' => [static fn() => Plain::add(['a' => 1])->changeIfExists(['x' => 'a']), 'changeIfExists() requires a non-empty list of key columns'],
+            'a column of a composite primary key that is not inserted' => [static fn() => Assignment::add(['employeeUUID' => 'e1', 'role' => 'lead'])->changeIfExists(), 'changeIfExists() requires values for the key columns, missing projectUUID'],
             'a primary key that is not inserted' => [static fn() => Plain::add(['a' => 1])->changeIfExists(), 'changeIfExists() requires values for the key columns, missing plainUUID'],
             'a key column that is not inserted' => [static fn() => Plain::add(['a' => 1, 'b' => 2])->changeIfExists(['a', 'c']), 'changeIfExists() requires values for the key columns, missing c'],
             'empty changes' => [static fn() => Plain::add(['a' => 1, 'b' => 2])->changeIfExists('a', []), 'changeIfExists() requires changes'],
@@ -706,6 +725,71 @@ final class RelentityTest extends TestCase
 
     #[DataProvider('invalidUpsertProvider')]
     public function testInvalidUpsert(Closure $call, string $message): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage($message);
+        $call();
+    }
+
+    public function testGetPrimaryKeyReturnsTheKeyAsDeclared(): void
+    {
+        $this->assertSame('plainUUID', Plain::fetch()->getPrimaryKey());
+        $this->assertSame(['employeeUUID', 'projectUUID'], Assignment::fetch()->getPrimaryKey());
+    }
+
+    public static function ignoreProvider(): array
+    {
+        return [
+            'a link row identified by a composite primary key' => [
+                static fn() => Assignment::add(['employeeUUID' => 'e1', 'projectUUID' => 'p1'])->ignoreIfExists(),
+                'INSERT INTO "assignment" ("employeeUUID", "projectUUID") VALUES (\'e1\', \'p1\') ON CONFLICT ("employeeUUID", "projectUUID") DO NOTHING RETURNING *',
+            ],
+            'a key column' => [
+                static fn() => Plain::add(['a' => 'x', 'b' => 1])->ignoreIfExists('a'),
+                'INSERT INTO "plain" ("a", "b") VALUES (\'x\', 1) ON CONFLICT ("a") DO NOTHING RETURNING *',
+            ],
+            'several rows' => [
+                static fn() => Plain::add([['plainUUID' => 'p1', 'a' => 'x'], ['plainUUID' => 'p2', 'a' => 'y']])->ignoreIfExists(),
+                'INSERT INTO "plain" ("plainUUID", "a") VALUES (\'p1\', \'x\'), (\'p2\', \'y\') ON CONFLICT ("plainUUID") DO NOTHING RETURNING *',
+            ],
+            'an index predicate' => [
+                static fn() => Plain::add(['a' => 'x'])->ignoreIfExists('a', '"deleted" = false'),
+                'INSERT INTO "plain" ("a") VALUES (\'x\') ON CONFLICT ("a") WHERE "deleted" = false DO NOTHING RETURNING *',
+            ],
+            'ignoreIfExists() replaces changeIfExists()' => [
+                static fn() => Plain::add(['a' => 'x', 'b' => 1])->changeIfExists('a')->ignoreIfExists('b'),
+                'INSERT INTO "plain" ("a", "b") VALUES (\'x\', 1) ON CONFLICT ("b") DO NOTHING RETURNING *',
+            ],
+            'changeIfExists() replaces ignoreIfExists()' => [
+                static fn() => Plain::add(['a' => 'x', 'b' => 1])->ignoreIfExists('b', 'true')->changeIfExists('a'),
+                'INSERT INTO "plain" ("a", "b") VALUES (\'x\', 1) ON CONFLICT ("a") DO UPDATE SET "b" = EXCLUDED."b" RETURNING *',
+            ],
+            'DEFAULT_WHERE and matching() do not apply' => [
+                static fn() => Employee::add(['email' => 'e', 'name' => 'n'])->ignoreIfExists('email')->matching(['enabled' => true]),
+                'INSERT INTO "employee" ("email", "name") VALUES (\'e\', \'n\') ON CONFLICT ("email") DO NOTHING RETURNING *',
+            ],
+        ];
+    }
+
+    #[DataProvider('ignoreProvider')]
+    public function testIgnoreIfExists(Closure $build, string $expected): void
+    {
+        $this->assertSame($expected, $build()->asSQL());
+    }
+
+    public static function invalidIgnoreProvider(): array
+    {
+        return [
+            'an empty key' => [static fn() => Plain::add(['a' => 1])->ignoreIfExists(''), 'ignoreIfExists() requires a non-empty list of key columns'],
+            'a key that maps names' => [static fn() => Plain::add(['a' => 1])->ignoreIfExists(['x' => 'a']), 'ignoreIfExists() requires a non-empty list of key columns'],
+            'a primary key that is not inserted' => [static fn() => Plain::add(['a' => 1])->ignoreIfExists(), 'ignoreIfExists() requires values for the key columns, missing plainUUID'],
+            'a column of a composite primary key that is not inserted' => [static fn() => Assignment::add(['employeeUUID' => 'e1'])->ignoreIfExists(), 'ignoreIfExists() requires values for the key columns, missing projectUUID'],
+            'an empty index predicate' => [static fn() => Plain::add(['a' => 1])->ignoreIfExists('a', ''), 'ignoreIfExists() requires a non-empty index predicate'],
+        ];
+    }
+
+    #[DataProvider('invalidIgnoreProvider')]
+    public function testInvalidIgnoreIfExists(Closure $call, string $message): void
     {
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessage($message);

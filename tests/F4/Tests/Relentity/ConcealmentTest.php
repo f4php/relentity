@@ -246,6 +246,7 @@ final class ConcealmentTest extends TestCase
             'change' => [static fn() => Account::change(['name' => 'x'])],
             'remove' => [static fn() => Account::remove()],
             'add() that changes an existing row' => [static fn() => Account::add(['accountUUID' => 'a1', 'name' => 'x'])->changeIfExists()],
+            'add() that skips an existing row' => [static fn() => Account::add(['accountUUID' => 'a1', 'name' => 'x'])->ignoreIfExists()],
         ];
     }
 

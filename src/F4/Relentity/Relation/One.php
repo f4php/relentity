@@ -57,10 +57,10 @@ class One extends AbstractRelation implements RelationInterface {
      * A fetch() target is the row the source belongs to, compared by the primary key of the target.
      * An aggregate() target summarizes the rows that belong to the source, as for Many.
      */
-    protected function getDefaultConditionColumn(RelentityInterface $target): string {
+    protected function getDefaultConditionColumns(RelentityInterface $target): array {
         return match ($target->getActionType()) {
-            ActionType::Fetch => $target->getPrimaryKey(),
-            default => parent::getDefaultConditionColumn($target),
+            ActionType::Fetch => (array) $target->getPrimaryKey(),
+            default => parent::getDefaultConditionColumns($target),
         };
     }
 }

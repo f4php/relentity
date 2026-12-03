@@ -32,6 +32,7 @@ array_is_list,
 array_keys,
 array_map,
 array_reduce,
+array_unique,
 array_values,
 implode,
 in_array,
@@ -65,7 +66,7 @@ abstract class AbstractRelentity implements RelentityInterface
     private int $offset = 0;
     private array $relations = [];
     private ?AdapterInterface $adapter = null;
-    /** @var null|array{key: list<string>, changes: ?array, indexPredicate: ?string} */
+    /** @var null|array{key: list<string>, changes: ?array, indexPredicate: ?string, ignore: bool} set by changeIfExists() or ignoreIfExists() */
     private ?array $upsert = null;
 
     final protected function __construct(private ActionType $actionType, mixed $parameters = null)
@@ -73,8 +74,18 @@ abstract class AbstractRelentity implements RelentityInterface
         if (static::TABLE_NAME === '') {
             throw new RelentityException(static::class . ' must define TABLE_NAME');
         }
-        if (static::PRIMARY_KEY === '') {
+        if (static::PRIMARY_KEY === '' || static::PRIMARY_KEY === []) {
             throw new RelentityException(static::class . ' must define PRIMARY_KEY');
+        }
+        if (
+            is_array(static::PRIMARY_KEY)
+            && (
+                !array_is_list(static::PRIMARY_KEY)
+                || !array_all(static::PRIMARY_KEY, static fn(mixed $column): bool => is_string($column) && $column !== '')
+                || array_unique(static::PRIMARY_KEY) !== static::PRIMARY_KEY
+            )
+        ) {
+            throw new RelentityException(static::class . '::PRIMARY_KEY must be a column name, or a list of distinct column names');
         }
         switch ($this->actionType) {
             case ActionType::Add:
@@ -325,7 +336,10 @@ abstract class AbstractRelentity implements RelentityInterface
                         // DEFAULT_WHERE and matching() never apply to add(), so this WHERE belongs to ON CONFLICT
                         $query->where($this->upsert['indexPredicate']);
                     }
-                    $query->doUpdateSet($this->upsert['changes'] ?? $this->excludedAssignments($this->upsert['key']));
+                    match ($this->upsert['ignore']) {
+                        true => $query->doNothing(),
+                        default => $query->doUpdateSet($this->upsert['changes'] ?? $this->excludedAssignments($this->upsert['key'])),
+                    };
                 }
                 break;
             case ActionType::Remove:
@@ -407,7 +421,10 @@ abstract class AbstractRelentity implements RelentityInterface
         );
         return $this;
     }
-    public function getPrimaryKey(): string
+    /**
+     * The primary key as declared: a column name, or a list of column names of a composite key
+     */
+    public function getPrimaryKey(): string|array
     {
         return static::PRIMARY_KEY;
     }
@@ -503,32 +520,58 @@ abstract class AbstractRelentity implements RelentityInterface
         ?array $changes = null,
         ?string $indexPredicate = null,
     ): static {
-        if ($this->actionType !== ActionType::Add) {
-            throw new InvalidArgumentException(__FUNCTION__ . '() is not supported for intended action');
-        }
-        $key = (array) ($key ?? $this->getPrimaryKey());
-        if ($key === [] || !array_is_list($key) || !array_all($key, static fn(mixed $column): bool => is_string($column) && $column !== '')) {
-            throw new InvalidArgumentException(__FUNCTION__ . '() requires a non-empty list of key columns');
-        }
-        $inserted = $this->getInsertedColumns();
-        if (($missing = array_diff($key, $inserted)) !== []) {
-            throw new InvalidArgumentException(__FUNCTION__ . '() requires values for the key columns, missing ' . implode(', ', $missing));
-        }
+        $key = $this->resolveConflictKey(__FUNCTION__, $key, $indexPredicate);
         if ($changes === []) {
             throw new InvalidArgumentException(__FUNCTION__ . '() requires changes, or null to change every inserted column other than the key');
         }
         if ($changes === null && $this->getChangedColumns($key) === []) {
-            throw new InvalidArgumentException(__FUNCTION__ . '() has no inserted columns other than the key and the primary key to change, pass $changes');
-        }
-        if ($indexPredicate === '') {
-            throw new InvalidArgumentException(__FUNCTION__ . '() requires a non-empty index predicate, or null');
+            throw new InvalidArgumentException(__FUNCTION__ . '() has no inserted columns other than the key and the primary key to change, pass $changes, or use ignoreIfExists()');
         }
         $this->upsert = [
             'key' => $key,
             'changes' => $changes,
             'indexPredicate' => $indexPredicate,
+            'ignore' => false,
         ];
         return $this;
+    }
+    /**
+     * Turns add() into an insert that skips a row which conflicts with an existing one on $key, leaving the
+     * existing row as it is. $key defaults to the primary key; $indexPredicate selects a partial unique index.
+     * Skipped rows are not returned by RETURNING. DEFAULT_WHERE and matching() do not apply.
+     */
+    public function ignoreIfExists(
+        string|array|null $key = null,
+        ?string $indexPredicate = null,
+    ): static {
+        $this->upsert = [
+            'key' => $this->resolveConflictKey(__FUNCTION__, $key, $indexPredicate),
+            'changes' => null,
+            'indexPredicate' => $indexPredicate,
+            'ignore' => true,
+        ];
+        return $this;
+    }
+    /**
+     * Validates the conflict target of changeIfExists() and ignoreIfExists()
+     * @return list<string>
+     */
+    private function resolveConflictKey(string $method, string|array|null $key, ?string $indexPredicate): array
+    {
+        if ($this->actionType !== ActionType::Add) {
+            throw new InvalidArgumentException("{$method}() is not supported for intended action");
+        }
+        $key = (array) ($key ?? $this->getPrimaryKey());
+        if ($key === [] || !array_is_list($key) || !array_all($key, static fn(mixed $column): bool => is_string($column) && $column !== '')) {
+            throw new InvalidArgumentException("{$method}() requires a non-empty list of key columns");
+        }
+        if (($missing = array_diff($key, $this->getInsertedColumns())) !== []) {
+            throw new InvalidArgumentException("{$method}() requires values for the key columns, missing " . implode(', ', $missing));
+        }
+        if ($indexPredicate === '') {
+            throw new InvalidArgumentException("{$method}() requires a non-empty index predicate, or null");
+        }
+        return $key;
     }
     /**
      * @return list<string> the columns of add(), taken from the first row of a list of rows
@@ -550,7 +593,7 @@ abstract class AbstractRelentity implements RelentityInterface
      */
     private function getChangedColumns(array $key): array
     {
-        return array_values(array_diff($this->getInsertedColumns(), $key, [$this->getPrimaryKey()]));
+        return array_values(array_diff($this->getInsertedColumns(), $key, (array) $this->getPrimaryKey()));
     }
     /**
      * @param list<string> $key
