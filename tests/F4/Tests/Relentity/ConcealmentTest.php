@@ -264,7 +264,7 @@ final class ConcealmentTest extends TestCase
         $query = Account::fetch()->with('owner')->asQuery();
 
         $direct = $query->asTable();
-        [, $transactional] = new DBTransaction(adapter: new FixtureAdapter())->add($query)->commit();
+        [$transactional] = new DBTransaction(adapter: new FixtureAdapter())->add($query)->commit();
 
         $this->assertSame([self::concealedAccount('a1', ['owner' => self::concealedAccount('a0')])], $direct);
         $this->assertSame($direct, $transactional);
@@ -274,7 +274,7 @@ final class ConcealmentTest extends TestCase
     {
         FixtureAdapter::reset([self::account('a1')]);
 
-        [, $changed, $removed] = new DBTransaction(adapter: new FixtureAdapter())
+        [$changed, $removed] = new DBTransaction(adapter: new FixtureAdapter())
             ->add(Account::change(['name' => 'x'])->asQuery())
             ->add(Account::remove()->asQuery())
             ->commit();

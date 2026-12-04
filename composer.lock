@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "7eb923859913cde6fa223668bb492c5f",
+    "content-hash": "9cea64d1a51c5bedbf543a3db113a948",
     "packages": [
         {
             "name": "composer/pcre",
@@ -85,16 +85,16 @@
         },
         {
             "name": "f4php/db",
-            "version": "v0.4.12",
+            "version": "v0.4.13",
             "source": {
                 "type": "git",
                 "url": "https://github.com/f4php/db.git",
-                "reference": "62a277fbec93dfc91bbcb3aafd607e5873329e34"
+                "reference": "2b9882d1a5300a21a79703452313f1cc09ec9383"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/f4php/db/zipball/62a277fbec93dfc91bbcb3aafd607e5873329e34",
-                "reference": "62a277fbec93dfc91bbcb3aafd607e5873329e34",
+                "url": "https://api.github.com/repos/f4php/db/zipball/2b9882d1a5300a21a79703452313f1cc09ec9383",
+                "reference": "2b9882d1a5300a21a79703452313f1cc09ec9383",
                 "shasum": ""
             },
             "require": {
@@ -140,10 +140,10 @@
             ],
             "support": {
                 "issues": "https://github.com/f4php/db/issues",
-                "source": "https://github.com/f4php/db/tree/v0.4.12"
+                "source": "https://github.com/f4php/db/tree/v0.4.13"
             },
-            "time": "2026-12-03T11:04:53+00:00",
-            "published-time": "2026-12-03T11:05:16+00:00"
+            "time": "2026-12-04T13:47:11+00:00",
+            "published-time": "2026-12-04T13:47:42+00:00"
         },
         {
             "name": "f4php/hookmanager",
@@ -439,11 +439,11 @@
         },
         {
             "name": "phpstan/phpstan",
-            "version": "2.3.7",
+            "version": "2.4.0",
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/phpstan/phpstan/zipball/90c91c2498849ab8cc4e873864bbf1cb2bf6ea12",
-                "reference": "90c91c2498849ab8cc4e873864bbf1cb2bf6ea12",
+                "url": "https://api.github.com/repos/phpstan/phpstan/zipball/ea68c21b4f16a6969196a8c663dcf58e7bae5504",
+                "reference": "ea68c21b4f16a6969196a8c663dcf58e7bae5504",
                 "shasum": ""
             },
             "require": {
@@ -499,21 +499,21 @@
                     "type": "github"
                 }
             ],
-            "time": "2026-11-19T10:31:11+00:00",
-            "published-time": "2026-11-19T10:31:27+00:00"
+            "time": "2026-12-04T09:27:29+00:00",
+            "published-time": "2026-12-04T09:28:08+00:00"
         },
         {
             "name": "phpstan/phpstan-phpunit",
-            "version": "2.1.6",
+            "version": "2.1.7",
             "source": {
                 "type": "git",
                 "url": "https://github.com/phpstan/phpstan-phpunit.git",
-                "reference": "80d6e8edd4d0e24c7dea617b9f6eedf2ed3f5099"
+                "reference": "23501e313a071323b92c8d101cb318af423d07d6"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/phpstan/phpstan-phpunit/zipball/80d6e8edd4d0e24c7dea617b9f6eedf2ed3f5099",
-                "reference": "80d6e8edd4d0e24c7dea617b9f6eedf2ed3f5099",
+                "url": "https://api.github.com/repos/phpstan/phpstan-phpunit/zipball/23501e313a071323b92c8d101cb318af423d07d6",
+                "reference": "23501e313a071323b92c8d101cb318af423d07d6",
                 "shasum": ""
             },
             "require": {
@@ -556,10 +556,10 @@
             ],
             "support": {
                 "issues": "https://github.com/phpstan/phpstan-phpunit/issues",
-                "source": "https://github.com/phpstan/phpstan-phpunit/tree/2.1.6"
+                "source": "https://github.com/phpstan/phpstan-phpunit/tree/2.1.7"
             },
-            "time": "2026-12-01T08:02:02+00:00",
-            "published-time": "2026-12-01T08:03:38+00:00"
+            "time": "2026-12-03T11:58:11+00:00",
+            "published-time": "2026-12-03T11:59:49+00:00"
         },
         {
             "name": "phpunit/php-code-coverage",
@@ -925,16 +925,16 @@
         },
         {
             "name": "phpunit/phpunit",
-            "version": "12.5.45",
+            "version": "12.5.47",
             "source": {
                 "type": "git",
                 "url": "https://github.com/sebastianbergmann/phpunit.git",
-                "reference": "ca97be2931de6a0adf824da12889cbf935a016e9"
+                "reference": "d3418c200210c3c9a5e8a5b68b7e6e601d1f21d3"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/sebastianbergmann/phpunit/zipball/ca97be2931de6a0adf824da12889cbf935a016e9",
-                "reference": "ca97be2931de6a0adf824da12889cbf935a016e9",
+                "url": "https://api.github.com/repos/sebastianbergmann/phpunit/zipball/d3418c200210c3c9a5e8a5b68b7e6e601d1f21d3",
+                "reference": "d3418c200210c3c9a5e8a5b68b7e6e601d1f21d3",
                 "shasum": ""
             },
             "require": {
@@ -1003,7 +1003,7 @@
             "support": {
                 "issues": "https://github.com/sebastianbergmann/phpunit/issues",
                 "security": "https://github.com/sebastianbergmann/phpunit/security/policy",
-                "source": "https://github.com/sebastianbergmann/phpunit/tree/12.5.45"
+                "source": "https://github.com/sebastianbergmann/phpunit/tree/12.5.47"
             },
             "funding": [
                 {
@@ -1011,8 +1011,8 @@
                     "type": "other"
                 }
             ],
-            "time": "2026-11-19T12:16:09+00:00",
-            "published-time": "2026-11-19T12:17:59+00:00"
+            "time": "2026-12-04T09:21:11+00:00",
+            "published-time": "2026-12-04T09:24:02+00:00"
         },
         {
             "name": "sebastian/cli-parser",

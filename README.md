@@ -1022,7 +1022,7 @@ This includes statements executed in a `DBTransaction`, where each statement kee
 ```php
 use F4\DBTransaction;
 
-[, $changed] = DBTransaction::add(
+[$changed] = DBTransaction::add(
     Employees::change(['enabled' => false])->matching(['employeeUUID' => $uuid])->asQuery(),
 )->commit();
 // $changed holds the RETURNING rows, without passwordHash

@@ -29,7 +29,7 @@
     },
     "require": {
         "php": "^8.5.13",
-        "f4php/db": "^0.4.12",
+        "f4php/db": "^0.4.13",
         "composer/pcre": "^3.3"
     },
     "require-dev": {
