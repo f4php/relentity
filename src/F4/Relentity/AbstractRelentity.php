@@ -130,11 +130,11 @@ abstract class AbstractRelentity implements RelentityInterface
         }
     }
 
-    public static function fetch(null|string|array|SelectExpressionCollection $columns = null): static
+    final public static function fetch(null|string|array|SelectExpressionCollection $columns = null): static
     {
         return new static(ActionType::Fetch, $columns);
     }
-    public static function change(array $changes): static
+    final public static function change(array $changes): static
     {
         return new static(ActionType::Change, $changes);
     }
@@ -142,30 +142,30 @@ abstract class AbstractRelentity implements RelentityInterface
      * Starts a statement that returns aggregate expressions, e.g. 'sum("hours") AS "hours"',
      * in the same forms as fetch() accepts columns. DEFAULT_ORDER and DEFAULT_LIMIT do not apply.
      */
-    public static function aggregate(string|array|SelectExpressionCollection $expressions): static
+    final public static function aggregate(string|array|SelectExpressionCollection $expressions): static
     {
         return new static(ActionType::Aggregate, $expressions);
     }
     /**
      * Shorthand for aggregate() of COUNT(*) AS "count"
      */
-    public static function count(): static
+    final public static function count(): static
     {
         return static::aggregate(new SelectExpressionCollection(new Fragment('COUNT(*) AS {#::#}', [DB::escapeIdentifier(static::COUNT_ALIAS)])));
     }
-    public static function add(array $values): static
+    final public static function add(array $values): static
     {
         return new static(ActionType::Add, $values);
     }
-    public static function remove(): static
+    final public static function remove(): static
     {
         return new static(ActionType::Remove);
     }
-    public function getActionType(): ActionType
+    final public function getActionType(): ActionType
     {
         return $this->actionType;
     }
-    public function getConcealedColumns(): array
+    final public function getConcealedColumns(): array
     {
         return match ($this->actionType) {
             ActionType::Aggregate => [], // aggregate values are not concealed
@@ -178,7 +178,7 @@ abstract class AbstractRelentity implements RelentityInterface
      * Config::DB_STRICT_CONCEAL may reject it: a fetch() must return every column of the
      * table and full rows of every fetch() relation, a write must return every column
      */
-    public function allowsStrictConcealment(): bool
+    final public function allowsStrictConcealment(): bool
     {
         return match ($this->actionType) {
             ActionType::Aggregate => true, // aggregate values are not concealed
@@ -242,7 +242,7 @@ abstract class AbstractRelentity implements RelentityInterface
         }
         return $relations;
     }
-    public function joinedWith(string|array $table, null|string|array|ConditionCollection $condition = null, string $method = 'join'): static
+    final public function joinedWith(string|array $table, null|string|array|ConditionCollection $condition = null, string $method = 'join'): static
     {
         if (
             !in_array($this->actionType, [
@@ -290,7 +290,7 @@ abstract class AbstractRelentity implements RelentityInterface
         ];
         return $this;
     }
-    public function asQuery(
+    final public function asQuery(
         null|array|string|SelectExpressionCollection $columns = null,
         ?string $returning = null,
     ): QueryBuilderInterface {
@@ -381,23 +381,23 @@ abstract class AbstractRelentity implements RelentityInterface
         }
         return $query;
     }
-    public function asRow(): ?array
+    final public function asRow(): ?array
     {
         return $this->asQuery()->asRow();
     }
-    public function asSQL(): string
+    final public function asSQL(): string
     {
         return $this->asQuery()->asSQL();
     }
-    public function asTable(): array
+    final public function asTable(): array
     {
         return $this->asQuery()->asTable();
     }
-    public function asValue(string|int $column = 0): mixed
+    final public function asValue(string|int $column = 0): mixed
     {
         return $this->asQuery()->asValue($column);
     }
-    public function concealing(string|array ...$columns): static
+    final public function concealing(string|array ...$columns): static
     {
         if ($this->actionType === ActionType::Aggregate) {
             throw new InvalidArgumentException(__FUNCTION__ . '() is not supported for intended action');
@@ -410,7 +410,7 @@ abstract class AbstractRelentity implements RelentityInterface
         );
         return $this;
     }
-    public function revealing(string|array ...$columns): static
+    final public function revealing(string|array ...$columns): static
     {
         if ($this->actionType === ActionType::Aggregate) {
             throw new InvalidArgumentException(__FUNCTION__ . '() is not supported for intended action');
@@ -426,11 +426,11 @@ abstract class AbstractRelentity implements RelentityInterface
     /**
      * The primary key as declared: a column name, or a list of column names of a composite key
      */
-    public function getPrimaryKey(): string|array
+    final public function getPrimaryKey(): string|array
     {
         return static::PRIMARY_KEY;
     }
-    public function getTableName(): string
+    final public function getTableName(): string
     {
         return static::TABLE_NAME;
     }
@@ -438,7 +438,7 @@ abstract class AbstractRelentity implements RelentityInterface
      * Replaces the columns given to fetch(), or DEFAULT_SELECT, instead of adding to them.
      * Only applies to fetch().
      */
-    public function selecting(string|array|SelectExpressionCollection ...$columns): static
+    final public function selecting(string|array|SelectExpressionCollection ...$columns): static
     {
         if (!in_array($this->actionType, [ActionType::Fetch], strict: true)) {
             throw new InvalidArgumentException(__FUNCTION__ . '() is not supported for intended action');
@@ -447,12 +447,12 @@ abstract class AbstractRelentity implements RelentityInterface
         $this->select = $columns;
         return $this;
     }
-    public function unlimited(): static
+    final public function unlimited(): static
     {
         $this->limit = null;
         return $this;
     }
-    public function limitedTo(?int $rows, ?int $skipping = null): static
+    final public function limitedTo(?int $rows, ?int $skipping = null): static
     {
         if ($this->actionType === ActionType::Remove) {
             throw new InvalidArgumentException(__FUNCTION__ . '() is not supported for intended action');
@@ -464,7 +464,7 @@ abstract class AbstractRelentity implements RelentityInterface
         }
         return $this;
     }
-    public function skipping(int $rows): static
+    final public function skipping(int $rows): static
     {
         if ($this->actionType === ActionType::Remove) {
             throw new InvalidArgumentException(__FUNCTION__ . '() is not supported for intended action');
@@ -479,7 +479,7 @@ abstract class AbstractRelentity implements RelentityInterface
      * with the adapter of the query like the Fragments of matching() and sortedBy().
      * Allows sortedBy(), limitedTo() and skipping() on the groups.
      */
-    public function groupedBy(string|FragmentInterface ...$columns): static
+    final public function groupedBy(string|FragmentInterface ...$columns): static
     {
         if ($this->actionType !== ActionType::Aggregate) {
             throw new InvalidArgumentException(__FUNCTION__ . '() is not supported for intended action');
@@ -497,17 +497,17 @@ abstract class AbstractRelentity implements RelentityInterface
             throw new InvalidArgumentException("{$method}() is not supported for intended action, an aggregate requires groupedBy() first");
         }
     }
-    public function execute(): void
+    final public function execute(): void
     {
         $this->asQuery()->commit();
     }
-    public function matching(array|ConditionCollection ...$filters): static
+    final public function matching(array|ConditionCollection ...$filters): static
     {
         array_is_list($filters) or throw new InvalidArgumentException(__FUNCTION__ . '() does not accept named arguments');
         $this->where = [...$this->where, ...$filters];
         return $this;
     }
-    public function sortedBy(array|OrderCollection ...$criteria): static
+    final public function sortedBy(array|OrderCollection ...$criteria): static
     {
         $this->requireGroupsOfAggregate(__FUNCTION__);
         array_is_list($criteria) or throw new InvalidArgumentException(__FUNCTION__ . '() does not accept named arguments');
@@ -519,7 +519,7 @@ abstract class AbstractRelentity implements RelentityInterface
      * $key defaults to the primary key, $changes to every inserted column other than $key and the primary key,
      * set to its inserted value; $indexPredicate selects a partial unique index. DEFAULT_WHERE and matching() do not apply.
      */
-    public function changeIfExists(
+    final public function changeIfExists(
         string|array|null $key = null,
         ?array $changes = null,
         ?string $indexPredicate = null,
@@ -544,7 +544,7 @@ abstract class AbstractRelentity implements RelentityInterface
      * existing row as it is. $key defaults to the primary key; $indexPredicate selects a partial unique index.
      * Skipped rows are not returned by RETURNING. DEFAULT_WHERE and matching() do not apply.
      */
-    public function ignoreIfExists(
+    final public function ignoreIfExists(
         string|array|null $key = null,
         ?string $indexPredicate = null,
     ): static {
@@ -614,7 +614,7 @@ abstract class AbstractRelentity implements RelentityInterface
      * @param string|array<int|string, string|callable> ...$relations declared aliases, and arrays that may mix
      *        declared aliases with 'alias' => callable pairs, which define relations for this query only
      */
-    public function with(string|array ...$relations): static
+    final public function with(string|array ...$relations): static
     {
         if (in_array($this->actionType, [ActionType::Add, ActionType::Change, ActionType::Aggregate, ActionType::Remove], strict: true)) {
             throw new InvalidArgumentException(__FUNCTION__ . '() is not supported for intended action');
@@ -647,7 +647,7 @@ abstract class AbstractRelentity implements RelentityInterface
         $this->relations[$alias] = static::RELATIONS[$alias]
             ?? throw new InvalidArgumentException("Unknown relation {$alias}");
     }
-    public function without(string ...$relations): static
+    final public function without(string ...$relations): static
     {
         if (in_array($this->actionType, [ActionType::Add, ActionType::Change, ActionType::Aggregate, ActionType::Remove], strict: true)) {
             throw new InvalidArgumentException(__FUNCTION__ . '() is not supported for intended action');

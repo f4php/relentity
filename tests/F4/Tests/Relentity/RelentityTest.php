@@ -6,12 +6,13 @@ namespace F4\Tests\Relentity;
 
 use Closure;
 use InvalidArgumentException;
+use ReflectionClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 use F4\DB;
 use F4\DB\{ConditionCollection, Fragment};
-use F4\Relentity\{ActionType, RelentityInterface};
+use F4\Relentity\{AbstractRelentity, ActionType, RelentityInterface};
 use F4\Relentity\Exception\RelentityException;
 use F4\Tests\DB\FixtureAdapter;
 use F4\Tests\Relentity\Fixtures\{
@@ -36,6 +37,17 @@ final class RelentityTest extends TestCase
     protected function setUp(): void
     {
         FixtureAdapter::reset();
+    }
+
+    public function testMethodsOfTheInterfaceAreFinal(): void
+    {
+        // helper methods of an entity cannot replace or hide the methods of the supported API
+        $entity = new ReflectionClass(AbstractRelentity::class);
+        $methods = new ReflectionClass(RelentityInterface::class)->getMethods();
+        $this->assertNotEmpty($methods);
+        foreach ($methods as $method) {
+            $this->assertTrue($entity->getMethod($method->getName())->isFinal(), "{$method->getName()}() must be final");
+        }
     }
 
     public static function statementProvider(): array

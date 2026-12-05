@@ -783,6 +783,17 @@ final class RelationTest extends TestCase
         );
     }
 
+    public function testFixturesHaveTheReservedNames(): void
+    {
+        // getTableName() is final, so the fixtures take their names from constants: they must be the reserved ones
+        $this->assertSame(ShadowingTable::sourceName(), ShadowingTable::fetch()->getTableName());
+        $this->assertSame(ShadowingTable::targetName(), ReservedTargetTable::fetch()->getTableName());
+        $this->assertSame(ShadowingTable::rowsName(), ReservedRowsTable::fetch()->getTableName());
+        $this->assertTrue(Source::isReserved(ShadowingTable::fetch()->getTableName()));
+        $this->assertTrue(Target::isReserved(ReservedTargetTable::fetch()->getTableName()));
+        $this->assertTrue(Target::isReserved(ReservedRowsTable::fetch()->getTableName()));
+    }
+
     public function testNameOfTheSourceRowIsValidOutsideOfRelations(): void
     {
         $this->assertSame(sprintf('SELECT "%1$s".* FROM "%1$s" LIMIT 100', ShadowingTable::sourceName()), ShadowingTable::fetch()->asSQL());

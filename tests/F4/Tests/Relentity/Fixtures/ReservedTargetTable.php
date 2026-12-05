@@ -9,8 +9,5 @@ namespace F4\Tests\Relentity\Fixtures;
  */
 class ReservedTargetTable extends ShadowingTable
 {
-    public static function reservedName(): string
-    {
-        return self::targetName();
-    }
+    public const string TABLE_NAME = RESERVED_TARGET_NAME;
 }
