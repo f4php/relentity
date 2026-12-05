@@ -6,6 +6,8 @@ An entity class describes a table: its primary key, default filters, ordering an
 
 Relations are compiled into `LEFT JOIN LATERAL` subqueries that return related rows as JSON, so a single query returns each row together with its related data, and joining relations never multiplies the rows of the main entity.
 
+Recipes, and a comparison with Laravel and Symfony, are at [relentity.f4php.org](https://relentity.f4php.org/).
+
 - [Overview](#overview)
   - [Installation](#installation)
   - [Quick start](#quick-start)
